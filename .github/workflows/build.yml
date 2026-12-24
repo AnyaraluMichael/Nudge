@@ -15,6 +15,8 @@ jobs:
           mkdir -p voice && curl -fsSL $B/sherpa-onnx-whisper-base.en.tar.bz2 | tar xj
           cp sherpa-onnx-whisper-base.en/base.en-{encoder,decoder}.int8.onnx sherpa-onnx-whisper-base.en/base.en-tokens.txt voice/
           curl -fsSL $B/silero_vad.onnx -o voice/silero_vad.onnx && rm -rf sherpa-onnx-whisper-base.en
+          K=sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 && mkdir -p voice/wake && curl -fsSL https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$K.tar.bz2 | tar xj
+          for p in encoder decoder joiner; do cp $K/$p-epoch-12-avg-2-chunk-16-left-64.int8.onnx voice/wake/$p.onnx; done; cp $K/tokens.txt voice/wake/ && cp src/wake-words.txt voice/wake/keywords.txt && rm -rf $K
       - run: npm ci && node node_modules/electron/install.js
       - run: node test/speech.js && npm run dist
       - name: Install it and speak to it, like a person would

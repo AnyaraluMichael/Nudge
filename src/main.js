@@ -1,6 +1,6 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, globalShortcut, dialog, powerMonitor, utilityProcess, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, globalShortcut, dialog, powerMonitor, utilityProcess, safeStorage, shell, session } = require('electron');
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { nextOccurrence } = require('./parse');
+const { nextOccurrence } = require('./parse'), brain = require('./brain');
 const WIN_W = 440, WIN_H = 560, TOP = 12, MIN = 6e4;
 const KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Control+Alt+R', 'F9'], LIST_KEY = 'Control+Alt+N', pretty = (k) => k.replace('Control', 'Ctrl').replace(/\+/g, ' + ');
 const COLORS = { Marigold: ['#ffc145', '#2b1a00'], Coral: ['#ff8a70', '#330c02'], Mint: ['#6fe0b0', '#00281a'], Sky: ['#7cc4ff', '#001f38'], Lilac: ['#c3a6ff', '#1c0a40'] };
@@ -9,7 +9,7 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.setAppUserModelId('com.michael.nudge');
 
 let win, tray, file, photoFile, photo = '', undo = null, menuOpen = false, quitting = false;
-let db = { tasks: [], settings: { mute: false, color: 'Marigold', nag: 120, pos: null, startup: null, sort: 'time', key: KEYS[0] } };
+let db = { tasks: [], settings: { mute: false, color: 'Marigold', nag: 120, pos: null, startup: null, sort: 'time', key: KEYS[0], wake: true, look: 'mark', smart: false } };
 let size = { w: 200, h: 44, mode: 'pill' }, cur = null, home = null;
 
 /* ---------- storage ---------- */
@@ -21,7 +21,7 @@ function load() {
 function save() {
   try { fs.mkdirSync(path.dirname(file), { recursive: true }); if (fs.existsSync(file)) fs.copyFileSync(file, file + '.bak'); fs.writeFileSync(file + '.tmp', JSON.stringify(db, null, 1)); fs.renameSync(file + '.tmp', file); } catch (e) { console.error(e); }
 }
-const state = () => ({ tasks: db.tasks, settings: { ...db.settings, color: COLORS[db.settings.color] || COLORS.Marigold, key: keyOk ? pretty(db.settings.key) : '' }, photo });
+const state = () => ({ tasks: db.tasks, settings: { ...db.settings, color: COLORS[db.settings.color] || COLORS.Marigold, key: keyOk ? pretty(db.settings.key) : '' }, photo, brain: brain.connected() });
 const tell = (type, x) => win && !win.isDestroyed() && win.webContents.send('nudge', type, x);
 const commit = () => { save(); tell('state', state()); trayTip(); };
 
@@ -57,7 +57,24 @@ const on = {
   },
   order(ids) { db.tasks.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); commit(); },
   sort(v) { if (v === 'mine' && db.settings.sort !== 'mine') { const at = (t) => t.snooze || t.due || Infinity; if (!db.settings.arranged) { db.tasks.sort((a, b) => at(a) - at(b) || 0); db.settings.arranged = true; } } db.settings.sort = v; commit(); },
-  voice(v) { if (v === 'start') { talking = true; ears().postMessage({ type: 'start' }); } else { if (v !== 'stop') talking = false; child?.postMessage({ type: v }); } },
+  async think(text) {
+    let out; try { out = await brain.think(text, db.tasks, db.settings.smart); } catch (e) { console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
+    const before = JSON.stringify(db.tasks), now = Date.now(), shown = [];
+    for (const c of out.changes) {
+      let t = db.tasks.find((x) => x.id === c.id);
+      if (c.action === 'add') db.tasks.push(t = { id: crypto.randomUUID(), title: c.title, text: c.title, due: c.due, repeat: c.due ? c.repeat : null, snooze: null, ringing: false, touched: now });
+      else if (!t) continue;
+      else if (c.action === 'update') { if (c.title) t.title = t.text = c.title; if (c.due || c.clearDue) Object.assign(t, { due: c.due, snooze: null, ringing: false, touched: now }); if (c.repeat || c.clearRepeat || !t.due) t.repeat = t.due ? c.repeat : null; }
+      else if (c.action === 'done' && t.repeat) Object.assign(t, { due: nextOccurrence(t.due, t.repeat), snooze: null, ringing: false });
+      else db.tasks = db.tasks.filter((x) => x !== t);
+      shown.push({ action: c.action, title: t.title, due: t.snooze || t.due, repeat: t.repeat });
+    }
+    if (shown.length) { undo = before; commit(); } tell('thought', { reply: out.reply, changes: shown });
+  },
+  async connect(key) { const err = await brain.connect(key); if (!err) tell('state', state()); tell('connected', err); },
+  getKey() { shell.openExternal('https://platform.claude.com/settings/keys'); },
+  wakeAudio(x) { if (db.settings.wake && !talking) wakeUp().postMessage(x); },
+  voice(v, before) { if (v === 'start') { talking = true; ears().postMessage({ type: 'start', before }); } else { if (v !== 'stop') talking = false; child?.postMessage({ type: v }); } },
   audio(samples) { child?.postMessage({ type: 'audio', samples }); },
   micSettings() { shell.openExternal('ms-settings:privacy-microphone'); },
   done: finish,
@@ -81,6 +98,13 @@ function ears() {
   c.on('message', (m) => { if (m.type === 'text' || m.type === 'error') setTimeout(() => { talking = false; }, 1500); if (m.type === 'error') console.error('speech', m.message); tell(m.type === 'error' ? 'voiceError' : m.type, m); });
   c.on('exit', () => { if (child === c) { child = null; talking = false; tell('voiceError'); } });
   return c;
+}
+
+let waker = null;
+function wakeUp() {
+  if (waker) return waker;
+  const c = waker = utilityProcess.fork(path.join(__dirname, 'wake.js'), [app.isPackaged ? path.join(process.resourcesPath, 'voice') : path.join(__dirname, '..', 'voice'), db.settings.keen ? 'keen' : 'normal'], { serviceName: 'Nudge wake phrase' });
+  c.on('message', () => { if (!talking && db.settings.wake) { show(); tell('talk', { woken: true }); } }); c.on('exit', () => { if (waker === c) waker = null; }); return c;
 }
 
 /* ---------- where the island sits ---------- */
@@ -151,7 +175,10 @@ const menu = () => {
     { label: 'Speak a reminder', accelerator: keyOk ? s.key : undefined, registerAccelerator: false, click: talk },
     { label: 'Open my list', accelerator: LIST_KEY, registerAccelerator: false, click: () => summon(true) },
     { type: 'separator' },
-    { label: 'Avatar', submenu: [...Object.keys(COLORS).map((c) => ({ label: c, type: 'radio', checked: !photo && s.color === c, click: () => { s.color = c; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), { type: 'separator' }, { label: 'Use my own picture…', type: photo ? 'checkbox' : 'normal', checked: !!photo, click: pickPhoto }] },
+    { label: 'Hey Nudge', submenu: [['Listening', true, false], ['Listening, extra sensitive', true, true], ['Off', false, false]].map(([label, w, k]) => ({ label, type: 'radio', checked: s.wake === w && (!w || !!s.keen === k), click: () => { s.wake = w; s.keen = k; const c = waker; waker = null; c?.kill(); commit(); } })) },
+    brain.connected() ? { label: 'Claude', submenu: [{ label: 'Quick (Haiku)', type: 'radio', checked: !s.smart, click: () => { s.smart = false; commit(); } }, { label: 'Deeper thinking, costs more (Sonnet)', type: 'radio', checked: s.smart, click: () => { s.smart = true; commit(); } }, { type: 'separator' }, { label: 'Disconnect Claude', click: () => { brain.forget(); commit(); } }] } : { label: 'Connect Claude…', click: () => { show(); win.focus(); tell('link'); } },
+    { type: 'separator' },
+    { label: 'Avatar', submenu: [...[['23, dark', 'mark'], ['23, light', 'light']].map(([label, look]) => ({ label, type: 'radio', checked: !photo && s.look === look, click: () => { s.look = look; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), ...Object.keys(COLORS).map((c) => ({ label: `Bell, ${c.toLowerCase()}`, type: 'radio', checked: !photo && s.look === 'bell' && s.color === c, click: () => { s.look = 'bell'; s.color = c; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), { type: 'separator' }, { label: 'Use my own picture…', type: photo ? 'checkbox' : 'normal', checked: !!photo, click: pickPhoto }] },
     { label: 'Tasks with no time', submenu: [radio('Nudge me every hour', 60), radio('Nudge me every 2 hours', 120), radio('Nudge me every 4 hours', 240), radio('Just stay on the island', 0)] },
     { label: 'Play a sound', type: 'checkbox', checked: !s.mute, click: () => { s.mute = !s.mute; commit(); } },
     { label: 'Start with Windows', type: 'checkbox', checked: !!s.startup, click: () => startup(!s.startup) },
@@ -173,7 +200,7 @@ function keys() { // if another app already owns the shortcut, take the next fre
 }
 app.on('second-instance', () => summon(true));
 app.whenReady().then(() => {
-  load(); keys();
+  load(); keys(); if (!app.isPackaged && process.env.NUDGE_TEST_API) safeStorage.setUsePlainTextEncryption?.(true);
   session.defaultSession.setPermissionRequestHandler((_w, p, cb) => cb(p === 'media')); session.defaultSession.setPermissionCheckHandler((_w, p) => p === 'media');
   if (db.settings.startup === null) startup(true);
   win = new BrowserWindow({ width: WIN_W, height: WIN_H, show: false, frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false, thickFrame: false, alwaysOnTop: true, title: 'Nudge', ...(process.platform === 'win32' ? { type: 'toolbar' } : {}), webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false } });
@@ -185,8 +212,8 @@ app.whenReady().then(() => {
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'tray.png'))); trayTip();
   tray.on('click', () => summon(true)); tray.on('right-click', () => tray.popUpContextMenu(menu()));
   for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => setTimeout(() => place(true), 300));
-  powerMonitor.on('resume', () => { place(true); tick(); });
+  powerMonitor.on('resume', () => { place(true); tick(); tell('rearm'); });
   setInterval(tick, 1000); setInterval(() => win.isVisible() && !menuOpen && win.setAlwaysOnTop(true, 'screen-saver'), 15000); poll();
 });
-ipcMain.on('nudge', (_e, type, x) => { if (Object.hasOwn(on, type)) on[type](x); });
+ipcMain.on('nudge', (_e, type, x, more) => { if (Object.hasOwn(on, type)) on[type](x, more); });
 app.on('will-quit', () => globalShortcut.unregisterAll()); app.on('window-all-closed', () => {});

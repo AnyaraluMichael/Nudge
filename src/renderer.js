@@ -7,7 +7,8 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 document.querySelectorAll('[data-i]').forEach((e) => { e.innerHTML = icon(e.dataset.i); });
 const island = $('island'), avatar = $('avatar'), input = $('input'), W = 380;
-let S = { tasks: [], settings: {} }, open = false, editing = null, undoT, gladT, voice = null, heard = null;
+const wideNow = () => S.settings.look === 'mark' || S.settings.look === 'light'; let wide = false;
+let S = { tasks: [], settings: {} }, open = false, editing = null, undoT, gladT, voice = null, heard = null, linking = false;
 
 /* ---------- wording ---------- */
 const time = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -23,7 +24,7 @@ const ago = (t) => { const m = Math.floor((Date.now() - t) / 6e4); return m < 2 
 
 /* ---------- render ---------- */
 const ringing = () => S.tasks.filter((t) => t.ringing);
-const mode = () => (voice ? 'voice' : heard ? 'heard' : open ? 'panel' : ringing().length ? 'alert' : 'pill');
+const mode = () => (voice ? 'voice' : linking ? 'link' : heard ? 'heard' : open ? 'panel' : ringing().length ? 'alert' : 'pill');
 
 const byTime = (a, b) => (at(a) || Infinity) - (at(b) || Infinity) || a.touched - b.touched;
 const ordered = () => (S.settings.sort === 'mine' ? [...S.tasks] : [...S.tasks].sort(byTime));
@@ -67,12 +68,13 @@ function drawAlert() {
 let last = '';
 function layout(instant) {
   const m = mode(); let w, h, r, av;
-  if (m === 'pill') { w = Math.ceil($('pill').offsetWidth); h = 44; r = 22; av = [(W - w) / 2 + 9, 7, 30 / 64]; }
-  else if (m === 'panel') { w = W; h = Math.ceil($('panel').offsetHeight); r = 30; av = [18, 15, 38 / 64]; }
+  if (m === 'pill') { w = Math.ceil($('pill').offsetWidth); h = 44; r = 22; av = wide ? [(W - w) / 2 + 11, 4, 36 / 64] : [(W - w) / 2 + 9, 7, 30 / 64]; }
+  else if (m === 'panel') { w = W; h = Math.ceil($('panel').offsetHeight); r = 30; av = wide ? [18, 11, 46 / 64] : [18, 15, 38 / 64]; }
   else if (m === 'voice') { w = 320; h = 68; r = 34; av = [(W - w) / 2 + 14, 12, 44 / 64]; }
-  else if (m === 'heard') { w = W; h = Math.ceil($('heard').offsetHeight); r = 32; av = [18, 17, 38 / 64]; }
+  else if (m === 'heard') { w = W; h = Math.ceil($('heard').offsetHeight); r = 32; av = wide ? [18, 13, 46 / 64] : [18, 17, 38 / 64]; }
+  else if (m === 'link') { w = W; h = Math.ceil($('link').offsetHeight); r = 30; av = wide ? [18, 11, 46 / 64] : [18, 15, 38 / 64]; }
   else { w = W; h = Math.ceil($('alert').offsetHeight); r = 32; av = [20, 20, 1]; }
-  const key = [m, w, h].join(); if (key === last) return;
+  const key = [m, w, h, wide].join(); if (key === last) return;
   last = key;
   if (instant) { island.classList.add('instant'); requestAnimationFrame(() => requestAnimationFrame(() => island.classList.remove('instant'))); }
   island.dataset.mode = m;
@@ -81,6 +83,7 @@ function layout(instant) {
   nudge.send('size', { w, h, mode: m, instant });
 }
 function draw(instant) {
+  wide = wideNow() && !S.photo; document.body.classList.toggle('wide', wide); avatar.classList.toggle('is-23', wide); avatar.classList.toggle('light', S.settings.look === 'light');
   drawPill(); drawPanel(); drawHint(); drawAlert(); layout(instant);
   avatar.classList.toggle('sleep', !S.tasks.length && mode() === 'pill');
   const s = S.settings, root = document.documentElement.style;
@@ -128,7 +131,7 @@ $('menu').onclick = () => nudge.send('menu');
 $('close').onclick = () => setOpen(false);
 $('done').onclick = () => { glad(); nudge.send('done', $('alert').dataset.id); };
 document.querySelectorAll('[data-snooze]').forEach((b) => { b.onclick = () => nudge.send('snooze', { id: $('alert').dataset.id, by: b.dataset.snooze }); });
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && voice) return stopVoice(true); if (e.key === 'Escape' && heard) return closeHeard(); if (e.key === 'Escape' && open) { if (input.value) { input.value = ''; editing = null; drawHint(); } else setOpen(false, true); } });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && linking) return setLink(false); if (e.key === 'Escape' && voice) return stopVoice(true); if (e.key === 'Escape' && heard) return closeHeard(); if (e.key === 'Escape' && open) { if (input.value) { input.value = ''; editing = null; drawHint(); } else setOpen(false, true); } });
 addEventListener('contextmenu', (e) => { e.preventDefault(); nudge.send('menu'); });
 
 /* ---------- drag rows into your own order ---------- */
@@ -152,55 +155,92 @@ $('list').addEventListener('pointerdown', (e) => {
 /* ---------- talk to it ---------- */
 const BARS = 22; $('bars').innerHTML = '<i></i>'.repeat(BARS); const bars = [...$('bars').children];
 let levels = new Array(BARS).fill(0), heardT;
-async function startVoice() {
-  if (voice) return voice.stage === 'listen' ? stopVoice() : null;
-  clearTimeout(heardT); heard = null; const v = voice = { stage: 'listen', spoken: 0, t0: Date.now() };
-  $('vText').textContent = 'Listening'; $('voice').classList.remove('thinking'); levels.fill(0); bars.forEach((b) => { b.style.transform = ''; });
-  avatar.classList.remove('ringing', 'glad-now', 'sleep'); avatar.classList.add('hearing'); nudge.send('voice', 'start'); draw();
-  try {
-    v.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
-    if (voice !== v) return v.stream.getTracks().forEach((t) => t.stop());
-    v.ctx = new AudioContext({ sampleRate: 16000 }); await v.ctx.audioWorklet.addModule('mic-worklet.js');
-    const node = new AudioWorkletNode(v.ctx, 'mic', { numberOfOutputs: 0 }); v.ctx.createMediaStreamSource(v.stream).connect(node); v.t0 = Date.now();
-    node.port.onmessage = ({ data }) => {
-      if (voice !== v || v.stage !== 'listen') return; nudge.send('audio', data);
-      let e = 0; for (const x of data) e += x * x; levels.push(Math.min(1, Math.sqrt(e / data.length) * 5)); levels.shift();
-      bars.forEach((b, i) => { b.style.transform = `scaleY(${.14 + .86 * levels[i]})`; });
-      if (Date.now() - v.t0 > 9e4) stopVoice();
-    };
-  } catch (e) { if (voice === v) fail(e.name === 'NotFoundError' ? 'No microphone found. Plug one in and try again.' : 'Windows is blocking the microphone. Allow it for desktop apps in Settings.', e.name === 'NotAllowedError' || e.name === 'NotReadableError'); }
+/* one microphone, shared by "Hey Nudge" and dictation */
+let mic = null, micOpening = null; const RING = 20, recent = [];
+async function openMic() {
+  if (mic) return mic; if (micOpening) return micOpening;
+  return micOpening = (async () => {
+    let stream; try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
+      const ctx = new AudioContext({ sampleRate: 16000 }); await ctx.audioWorklet.addModule('mic-worklet.js');
+      const node = new AudioWorkletNode(ctx, 'mic', { numberOfOutputs: 0 }), m = { stream, ctx }; ctx.createMediaStreamSource(stream).connect(node); node.port.onmessage = ({ data }) => { if (mic === m) onAudio(data); };
+      stream.getAudioTracks()[0].onended = () => { if (mic === m) { closeMic(); setTimeout(armWake, 1500); } }; mic = m; return m;
+    } catch (e) { stream?.getTracks().forEach((t) => t.stop()); throw e; } finally { micOpening = null; }
+  })();
 }
-function release(v) { v?.stream?.getTracks().forEach((t) => t.stop()); if (v?.ctx && v.ctx.state !== 'closed') v.ctx.close(); avatar.classList.remove('hearing'); }
+function closeMic() { const m = mic; mic = null; recent.length = 0; m?.stream.getTracks().forEach((t) => t.stop()); m?.ctx.close(); }
+async function armWake() { // keep listening for the phrase, quietly retry if there is no microphone
+  if (!S.settings.wake) { if (!voice) closeMic(); return; } try { await openMic(); if (!S.settings.wake && !voice) closeMic(); } catch {}
+}
+navigator.mediaDevices.addEventListener('devicechange', () => { if (!voice) { closeMic(); setTimeout(armWake, 800); } }); setInterval(() => { if (!mic) armWake(); }, 60000);
+function onAudio(data) {
+  recent.push(data); if (recent.length > RING) recent.shift();
+  const v = voice; if (!v) { if (S.settings.wake) nudge.send('wakeAudio', data); return; }
+  if (v.stage !== 'listen') return; nudge.send('audio', data);
+  let e = 0; for (const x of data) e += x * x; levels.push(Math.min(1, Math.sqrt(e / data.length) * 5)); levels.shift();
+  bars.forEach((b, i) => { b.style.transform = `scaleY(${.14 + .86 * levels[i]})`; }); if (Date.now() - v.t0 > 9e4) stopVoice();
+}
+async function startVoice(woken) {
+  woken = woken === true; if (voice) return voice.stage === 'listen' && !woken ? stopVoice() : null;
+  clearTimeout(heardT); heard = null; linking = false; const v = voice = { stage: 'listen', woken, t0: Date.now() };
+  $('vText').textContent = 'Listening'; $('voice').classList.remove('thinking'); levels.fill(0); bars.forEach((b) => { b.style.transform = ''; });
+  avatar.classList.remove('ringing', 'glad-now', 'sleep'); avatar.classList.add('hearing');
+  nudge.send('voice', 'start', woken ? recent.slice() : null); draw(); // after the phrase, keep the last second so nothing you said is lost
+  try { await openMic(); v.t0 = Date.now(); if (voice !== v && !S.settings.wake) closeMic(); }
+  catch (e) { if (voice === v) fail(e.name === 'NotFoundError' ? 'No microphone found. Plug one in and try again.' : 'Windows is blocking the microphone. Allow it for desktop apps in Settings.', e.name === 'NotAllowedError' || e.name === 'NotReadableError'); }
+}
+function release() { if (!S.settings.wake) closeMic(); avatar.classList.remove('hearing'); }
 function stopVoice(cancel) {
-  const v = voice; if (!v) return; release(v);
+  const v = voice; if (!v) return; release();
   if (cancel) { voice = null; nudge.send('voice', 'cancel'); return draw(); }
   if (v.stage !== 'listen') return; v.stage = 'think'; $('vText').textContent = 'Writing it down'; $('voice').classList.add('thinking'); bars.forEach((b, i) => { b.style.transform = ''; b.style.animationDelay = `${i * 40}ms`; }); nudge.send('voice', 'stop');
 }
 function onLevel({ spoken, quiet }) { // finishes by itself after a pause
   if (!voice || voice.stage !== 'listen') return; if (spoken > .2) $('vText').textContent = quiet > 1.2 ? 'Anything else?' : 'Listening';
-  if ((spoken > .3 && quiet > 2.4) || (spoken < .2 && quiet > 8)) stopVoice();
+  if ((spoken > .3 && quiet > 2.4) || (spoken <= .3 && quiet > (voice.woken ? 5 : 8))) stopVoice();
 }
-function showHeard(head, items, undoable, settings) {
-  release(voice); voice = null; heard = { settings, t0: Date.now() };
-  $('hHead').textContent = head; $('hList').innerHTML = items; $('hUndo').hidden = !undoable; $('hMore').lastElementChild.textContent = settings ? 'Open microphone settings' : undoable ? 'Add another' : 'Try again'; $('hMore').firstElementChild.style.display = settings ? 'none' : '';
-  draw(); clearTimeout(heardT); heardT = setTimeout(closeHeard, 7000);
+function showHeard(head, items, undoable, settings, say = '') {
+  $('hSay').textContent = say;
+  release(); voice = null; heard = { settings, t0: Date.now() };
+  $('hHead').textContent = head; $('hList').innerHTML = items; $('hUndo').hidden = !undoable; $('hMore').lastElementChild.textContent = settings ? 'Open microphone settings' : undoable || say ? 'Say more' : 'Try again'; $('hMore').firstElementChild.style.display = settings ? 'none' : '';
+  draw(); clearTimeout(heardT); heardT = setTimeout(closeHeard, Math.max(7000, say.length * 75 + 3000));
 }
 function closeHeard() { if (!heard) return; if ($('heard').matches(':hover') && Date.now() - heard.t0 < 20000) { heardT = setTimeout(closeHeard, 2000); return; } heard = null; nudge.send('voice', 'idle'); draw(); }
 const fail = (msg, settings) => { nudge.send('voice', 'cancel'); showHeard(settings || msg.startsWith('No') ? 'Can’t hear you' : 'Didn’t catch that', `<li class="plain">${esc(msg)}</li>`, false, settings); };
-function onText(text) {
-  if (!voice) return; const list = parseMany(text);
-  if (!list.length) return fail('Say it again, a little closer to the microphone.');
-  nudge.send('addMany', list); 
-  showHeard(list.length === 1 ? 'Got it' : `Got it, ${list.length} reminders`, list.map((p) => `<li><b>${esc(p.title)}</b><span class="${p.due ? '' : 'plain'}">${p.due ? when(p.due) + (p.repeat ? ' · ' + rep(p.repeat) : '') : 'No time, stays until you tick it off'}</span></li>`).join(''), true); glad(); pop();
+const CALL = /^\W*(?:(?:hey|hay|hi|he|a|okay|ok|and|they)\W+)?(?:k?nudge[ds]?|nadge|notch|nutch|natch|nach|nage|judge)\b\W*/i;
+const QUESTION = /^(?:what|which|how|when|who|where|why|should|do i|am i|is there|show|list|read|tell me (?:what|which|how))\b/i;
+const line = (kind, p) => `<li>${kind ? `<i>${kind}</i>` : ''}<b>${esc(p.title)}</b><span class="${p.due ? '' : 'plain'}">${kind === 'Done' || kind === 'Removed' ? '' : p.due ? when(p.due) + (p.repeat ? ' · ' + rep(p.repeat) : '') : 'No time, stays until you tick it off'}</span></li>`;
+function saveHere(text, note = '') { // no Claude: file it with the built-in rules
+  const list = parseMany(text); if (!list.length) return fail('Say it again, a little closer to the microphone.');
+  nudge.send('addMany', list); showHeard(list.length === 1 ? 'Got it' : `Got it, ${list.length} reminders`, list.map((p) => line('', p)).join(''), true, false, note); glad(); pop();
 }
-$('pillMic').onclick = $('mic').onclick = startVoice; $('vStop').onclick = () => stopVoice(); $('vCancel').onclick = () => stopVoice(true);
+function onText(text) {
+  const v = voice; if (!v) return; if (v.woken) { const called = CALL.test(text); text = text.replace(CALL, ''); if (!called && !/\b(?:remind|remember|forget|nudge|add|buy|call|send)\b/i.test(text) && !QUESTION.test(text) && !parseMany(text).some((p) => p.due)) text = ''; } // overheard, not meant for me
+  if (!/[a-z0-9]{2}/i.test(text)) { if (!v.woken) return fail('Say it again, a little closer to the microphone.'); release(); voice = null; nudge.send('voice', 'idle'); return draw(); }
+  if (S.brain) { v.stage = 'think'; v.text = text; $('vText').textContent = 'Thinking'; $('voice').classList.add('thinking'); return nudge.send('think', text); }
+  if (QUESTION.test(text)) return showHeard('That needs Claude', '', false, false, 'I can save reminders on my own. To ask me questions, right-click me and choose Connect Claude.');
+  saveHere(text);
+}
+function onThought(x) {
+  const v = voice; if (!v || v.stage !== 'think') return;
+  if (x.error) return QUESTION.test(v.text) ? showHeard('No answer this time', '', false, false, x.error) : saveHere(v.text, x.error + ' I saved this without it.');
+  const N = { add: 'Added', update: 'Changed', done: 'Done', delete: 'Removed' }, c = x.changes, only = c.length && c.every((y) => y.action === 'add');
+  showHeard(!c.length ? 'Here’s what I think' : only ? (c.length === 1 ? 'Got it' : `Got it, ${c.length} reminders`) : 'All updated', c.map((y) => line(only ? '' : N[y.action], y)).join(''), c.length > 0, false, x.reply || (c.length ? '' : 'Nothing to change there.'));
+  if (c.length) { glad(); pop(); }
+}
+/* ---------- connecting Claude ---------- */
+function setLink(v) { linking = v; open = false; $('lKey').value = ''; $('lMsg').textContent = ''; $('lGo').disabled = false; draw(); if (v) $('lKey').focus({ preventScroll: true }); }
+$('lForm').onsubmit = (e) => { e.preventDefault(); $('lGo').click(); }; $('lClose').onclick = () => setLink(false); $('lGet').onclick = () => nudge.send('getKey');
+$('lGo').onclick = () => { const k = $('lKey').value.trim(); if (!k) return; $('lGo').disabled = true; $('lMsg').textContent = 'Checking with Claude'; layout(); nudge.send('connect', k); };
+function onConnected(err) { $('lGo').disabled = false; if (err) { $('lMsg').textContent = err; return layout(); } setLink(false); showHeard('Claude is connected', '', false, false, `Try “${S.settings.wake ? 'Hey Nudge, ' : ''}what should I do first today?”`); glad(); pop(); }
+$('pillMic').onclick = $('mic').onclick = () => startVoice(); $('vStop').onclick = () => stopVoice(); $('vCancel').onclick = () => stopVoice(true);
 $('hUndo').onclick = () => { nudge.send('undo'); heard = null; nudge.send('voice', 'idle'); draw(); };
 $('hMore').onclick = () => { if (heard?.settings) { nudge.send('micSettings'); heard = null; nudge.send('voice', 'idle'); draw(); } else startVoice(); };
 
 /* ---------- drag anywhere that isn't a control ---------- */
 let d = null;
 island.addEventListener('pointerdown', (e) => {
-  if (e.button || e.target.closest('button,input,ul,#agenda')) return;
+  if (e.button || e.target.closest('button,input,ul,p,#agenda')) return;
   d = { x: e.screenX, y: e.screenY, on: false, pill: mode() === 'pill' }; island.setPointerCapture(e.pointerId);
 });
 island.addEventListener('pointermove', (e) => { if (d && !d.on && Math.hypot(e.screenX - d.x, e.screenY - d.y) > 5) { d.on = true; island.classList.add('dragging'); nudge.send('drag', true); } });
@@ -209,11 +249,15 @@ island.addEventListener('pointerup', drop); island.addEventListener('pointercanc
 $('pill').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(true, true); } };
 
 nudge.on((type, x) => {
-  if (type === 'state') { S = x; draw(); }
+  if (type === 'state') { const w = S.settings.wake; S = x; draw(); if (w !== x.settings.wake) armWake(); }
+  else if (type === 'thought') onThought(x);
+  else if (type === 'link') setLink(true);
+  else if (type === 'connected') onConnected(x);
+  else if (type === 'rearm') { if (!voice) { closeMic(); armWake(); } }
   else if (type === 'ring') { S = x; clearTimeout(heardT); heard = null; if (open && !input.value.trim()) setOpen(false); draw(); ring(); }
   else if (type === 'quiet') avatar.classList.remove('ringing');
   else if (type === 'open') setOpen(x.v ?? !open, true);
-  else if (type === 'talk') startVoice();
+  else if (type === 'talk') startVoice(x?.woken);
   else if (type === 'level') onLevel(x);
   else if (type === 'text') onText(x.text);
   else if (type === 'voiceError') { if (voice) fail('The speech engine stopped. Try once more.'); }

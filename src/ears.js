@@ -11,7 +11,7 @@ const fix = (s) => s.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\b(?:gol[bv]
 reset();
 process.parentPort.on('message', ({ data: m }) => {
   try {
-    if (m.type === 'start') { reset(); say('hearing'); setTimeout(brain, 60); }
+    if (m.type === 'start') { reset(); for (const x of m.before || []) { bufs.push(x); len += x.length; } say('hearing'); setTimeout(brain, 60); }
     else if (m.type === 'audio') {
       const x = m.samples; bufs.push(x); len += x.length;
       const j = new Float32Array(rest.length + x.length); j.set(rest); j.set(x, rest.length); let i = 0;
