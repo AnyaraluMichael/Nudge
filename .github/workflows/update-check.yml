@@ -1,0 +1,25 @@
+name: Update check
+on: { push: { branches: [update-check] } }
+permissions: { contents: read }
+jobs:
+  real:
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm i --no-save --ignore-scripts playwright-core
+      - name: Signed-out requests
+        run: |
+          B=https://github.com/AnyaraluMichael/Nudge/releases
+          curl -s -o a.xml -w "atom %{http_code}\n" $B.atom; head -c 600 a.xml; echo
+          curl -sL -H 'Accept: application/json' -o l.json -w "latest %{http_code}\n" $B/latest; head -c 120 l.json; echo
+          curl -sL -o y -w "yml %{http_code}\n" $B/latest/download/latest.yml
+      - name: Published versions
+        run: |
+          for V in v1.6.0 v1.5.0; do
+            curl -sL -o setup.exe https://github.com/AnyaraluMichael/Nudge/releases/download/$V/Guru-Setup.exe
+            powershell -c "Start-Process ./setup.exe -ArgumentList '/S' -Wait"; sleep 5; echo "== $V"
+            node test/real-update.js "$(cygpath -m "$LOCALAPPDATA")/Programs/nudge/Guru.exe" || true; taskkill //F //IM Guru.exe || true; sleep 3
+          done
