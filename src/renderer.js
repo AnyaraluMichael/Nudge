@@ -229,10 +229,12 @@ function onThought(x) {
   if (c.length) { glad(); pop(); }
 }
 /* ---------- connecting Claude ---------- */
-function setLink(v) { linking = v; open = false; $('lKey').value = ''; $('lMsg').textContent = ''; $('lGo').disabled = false; draw(); if (v) $('lKey').focus({ preventScroll: true }); }
-$('lForm').onsubmit = (e) => { e.preventDefault(); $('lGo').click(); }; $('lClose').onclick = () => setLink(false); $('lGet').onclick = () => nudge.send('getKey');
-$('lGo').onclick = () => { const k = $('lKey').value.trim(); if (!k) return; $('lGo').disabled = true; $('lMsg').textContent = 'Checking with Claude'; layout(); nudge.send('connect', k); };
-function onConnected(err) { $('lGo').disabled = false; if (err) { $('lMsg').textContent = err; return layout(); } setLink(false); showHeard('Claude is connected', '', false, false, `Try “${S.settings.wake ? 'Hey Nudge, ' : ''}what should I do first today?”`); glad(); pop(); }
+const linkBusy = (on, msg = '') => { $('lGo').disabled = $('lPlan').disabled = on; $('lMsg').textContent = msg; $('lCode').hidden = on || !/isn’t on this laptop/.test(msg); layout(); };
+function setLink(v) { linking = v; open = false; $('lKey').value = ''; linkBusy(false); draw(); if (v) $('lPlan').focus({ preventScroll: true }); }
+$('lForm').onsubmit = (e) => { e.preventDefault(); $('lGo').click(); }; $('lClose').onclick = () => setLink(false); $('lGet').onclick = () => nudge.send('getKey'); $('lCode').onclick = () => nudge.send('getCode');
+$('lPlan').onclick = () => { linkBusy(true, 'Checking with Claude Code'); nudge.send('usePlan'); };
+$('lGo').onclick = () => { const k = $('lKey').value.trim(); if (!k) return $('lKey').focus(); linkBusy(true, 'Checking with Claude'); nudge.send('connect', k); };
+function onConnected(err) { if (err) return linkBusy(false, err); setLink(false); showHeard('Claude is connected', '', false, false, `${S.brain === 'plan' ? 'Using your Claude plan. ' : ''}Try “${S.settings.wake ? 'Hey Nudge, ' : ''}what should I do first today?”`); glad(); pop(); }
 $('pillMic').onclick = $('mic').onclick = () => startVoice(); $('vStop').onclick = () => stopVoice(); $('vCancel').onclick = () => stopVoice(true);
 $('hUndo').onclick = () => { nudge.send('undo'); heard = null; nudge.send('voice', 'idle'); draw(); };
 $('hMore').onclick = () => { if (heard?.settings) { nudge.send('micSettings'); heard = null; nudge.send('voice', 'idle'); draw(); } else startVoice(); };

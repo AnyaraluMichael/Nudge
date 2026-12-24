@@ -33,7 +33,7 @@ svg.hi{display:block;width:20px;height:20px}
 .is-23 #mark{display:block}.is-23 #bell{display:none}.is-23.light .tab{fill:#fff;stroke:none}.is-23.light .num{fill:#111}
 .is-23 #ring{transform-origin:0 85%}.is-23.sleep #ring{animation:none}.is-23.glad-now #ring{animation:hop 520ms var(--out)}@keyframes hop{35%{transform:translateY(-9%) rotate(-4deg)}}
 #hSay{padding:10px 4px 0;font-size:15px;line-height:22px;user-select:text;text-wrap:pretty}#hSay:empty{display:none}#hList i{font-style:normal;color:var(--dim)}
-#link{padding:14px}#link header{padding-left:62px}#link p{color:var(--dim);font-size:13px;line-height:19px;letter-spacing:-.1px;margin:0 4px 12px;text-wrap:pretty}#link p#lMsg{color:var(--skin);margin:10px 4px 0}#lMsg:empty{display:none}
+#link{padding:14px}#link header{padding-left:62px}#link p{color:var(--dim);font-size:13px;line-height:19px;letter-spacing:-.1px;margin:0 4px 12px;text-wrap:pretty}#link p#lMsg{color:var(--skin);margin:0 4px 12px}#lPlan,#lCode{width:100%}#lCode[hidden]{display:none}#lCode{margin-bottom:12px}#link .sub{margin-top:8px}#lForm{padding-top:14px;border-top:1px solid #242428}#lGo{flex:1}.btn:disabled{opacity:.45;cursor:default}#lMsg:empty{display:none}
 #lKey{width:100%;height:44px;border-radius:22px;background:var(--fill);padding:0 18px;user-select:text;box-shadow:inset 0 0 0 1px transparent}#lKey:focus{box-shadow:inset 0 0 0 1px #55555c}.row{display:flex;gap:6px;margin-top:12px}.row .btn{padding:0 18px}
 .hearing #ring{animation:lean 1.800s ease-in-out infinite}@keyframes lean{0%,100%{transform:rotate(-5deg)}50%{transform:rotate(5deg)}}@keyframes think{0%,100%{transform:scaleY(.16)}50%{transform:scaleY(.6)}}
 .dragging,.dragging *{cursor:grabbing!important}

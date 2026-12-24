@@ -11,5 +11,10 @@ const wait = (n) => new Promise((r) => setTimeout(r, n)), dir = fs.mkdtempSync(p
   const t = JSON.parse(fs.readFileSync(path.join(dir, 'reminders.json'))).tasks; console.log(t.map((x) => `${x.title} @ ${new Date(x.due)}`));
   if (t.length !== 1 || !/call my mum/i.test(t[0].title) || new Date(t[0].due).getHours() !== 17) throw new Error('Heard the wrong thing');
   await p.evaluate(() => nudge.send('add', { title: 'Submit my assignment', text: 'x', due: Date.now() + 500, repeat: null })); await p.waitForFunction(() => document.getElementById('island').dataset.mode === 'alert', null, { timeout: 30000 }); await wait(900); desk('win-4-due');
+  // the real Claude Code is installed on the build machine but signed out: Nudge must find it and say so
+  await p.click('#done'); await wait(800);
+  await a.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('nudge', 'link')); await wait(800); await p.click('#lPlan');
+  await p.waitForFunction(() => { const t = document.getElementById('lMsg').textContent; return t && !t.startsWith('Checking'); }, null, { timeout: 60000 }); desk('win-5-connect');
+  const msg = await p.textContent('#lMsg'); console.log('Claude Code:', msg); if (!/not signed in/.test(msg)) throw new Error('Did not find Claude Code');
   if (errs.length) throw new Error(errs.join('\n')); console.log('ok'); await a.evaluate(({ app }) => app.exit());
 })().catch((e) => { console.error(e); process.exit(1); });

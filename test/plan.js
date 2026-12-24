@@ -1,0 +1,13 @@
+const {_electron}=require('playwright-core'),fs=require('fs');const wait=(n)=>new Promise(r=>setTimeout(r,n));
+(async()=>{const H='/tmp/home5';fs.rmSync(H,{recursive:true,force:true});fs.mkdirSync(H+'/.local/bin',{recursive:true});fs.writeFileSync(H+'/fake','out');fs.mkdirSync(H+'/n');fs.symlinkSync(process.execPath,H+'/n/node');
+ const a=await _electron.launch({executablePath:require('electron'),env:{...process.env,HOME:H,ANTHROPIC_API_KEY:'sk-stray',PATH:'/usr/bin:/bin:'+H+'/n'},args:['.','--no-sandbox','--user-data-dir='+H+'/d','--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream']});
+ const p=await a.firstWindow();p.on('pageerror',e=>console.log('PAGE',String(e)));await p.evaluate(()=>{document.body.style.background='#8fa0b3'});await wait(1500);
+ const send=(t,x)=>a.evaluate(({BrowserWindow},[t,x])=>BrowserWindow.getAllWindows()[0].webContents.send('nudge',t,x),[t,x]),shot=(n)=>p.screenshot({path:`shots/p-${n}.png`}),T=(i)=>p.evaluate((i)=>document.getElementById(i).innerText.replace(/\n+/g,' / '),i);
+ await send('link');await wait(700);await shot(1);await p.click('#lPlan');await wait(900);await shot(2);console.log('missing:',await T('lMsg'));
+ fs.copyFileSync('test/fake-claude.js',H+'/.local/bin/claude');fs.chmodSync(H+'/.local/bin/claude',0o755);
+ await p.click('#lPlan');await wait(1200);await shot(3);console.log('signed out:',await T('lMsg'));
+ fs.writeFileSync(H+'/fake','in');await p.click('#lPlan');await wait(1800);await shot(4);console.log('in:',await T('heard'));
+ const say=async(t)=>{await p.evaluate(()=>document.querySelector('#hMore').click());await wait(300);await send('text',{text:t});await wait(1800);console.log(t,'→',await T('heard'))};
+ await say('What should I do first');await say('call Ada on the fifth of January at 5');await say('plain answer');fs.writeFileSync(H+'/fake','limit');await say('call mum at 6');await say('what is next');
+ const L=fs.readFileSync(H+'/log','utf8').trim().split('\n').map(JSON.parse);console.log('stray key passed on:',L.some(x=>x.key),'| tools:',JSON.stringify(L.at(-1).a[L.at(-1).a.indexOf('--tools')+1]),'| folder:',L.at(-1).cwd);
+ await a.evaluate(({app})=>app.exit());process.exit()})().catch(e=>{console.log(e);process.exit(1)});

@@ -23,6 +23,7 @@ jobs:
         run: |
           cp "dist/Nudge Setup.exe" setup.exe && powershell -c "Start-Process ./setup.exe -ArgumentList '/S' -Wait"
           sleep 8; taskkill //F //IM Nudge.exe || true; sleep 2
+          npm install -g @anthropic-ai/claude-code@latest && claude --version
           node test/windows.js "$(cygpath -m "$LOCALAPPDATA")/Programs/nudge/Nudge.exe"
       - uses: actions/upload-artifact@v4
         if: always()

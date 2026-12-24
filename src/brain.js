@@ -1,9 +1,9 @@
 // The thinking part. Sends the words you said and your reminder list to Claude, gets back a reply and a list of changes.
-const { safeStorage, net, app } = require('electron'), fs = require('fs'), path = require('path');
+const { safeStorage, net, app } = require('electron'), fs = require('fs'), path = require('path'), os = require('os'), { spawn } = require('child_process');
 const MODELS = { quick: 'claude-haiku-5-5', smart: 'claude-sonnet-5-6' };
 const URL_ = !app.isPackaged && process.env.NUDGE_TEST_API || 'https://api.anthropic.com/v1/messages';
 const file = () => path.join(app.getPath('userData'), 'claude.key');
-const connected = () => fs.existsSync(file());
+const hasKey = () => fs.existsSync(file());
 const read = () => safeStorage.decryptString(fs.readFileSync(file()));
 const forget = () => fs.rmSync(file(), { force: true });
 let talk = [], talkAt = 0;
@@ -39,7 +39,40 @@ async function call(key, body, ms = 20000) {
     if (!r.ok) throw Object.assign(new Error(j?.error?.message || `Error ${r.status}`), { status: r.status }); return j;
   } finally { clearTimeout(t); }
 }
-const explain = (e) => (e.status === 401 || e.status === 403 ? 'Claude didn’t accept that key. Copy it again from the Console.' : /credit|billing/i.test(e.message) || e.status === 402 ? 'That key has no credit left. Add some in the Console under Billing.' : e.status === 429 || e.status >= 500 ? 'Claude is busy right now. Try again in a minute.' : e.status ? `Claude said: ${e.message.slice(0, 140).replace(/[.\s]*$/, '.')}` : 'Couldn’t reach Claude. Check your internet.');
+const explain = (e) => (e.say ? e.say : e.status === 401 || e.status === 403 ? 'Claude didn’t accept that key. Copy it again from the Console.' : /credit|billing/i.test(e.message) || e.status === 402 ? 'That key has no credit left. Add some in the Console under Billing.' : e.status === 429 || e.status >= 500 ? 'Claude is busy right now. Try again in a minute.' : e.status ? `Claude said: ${e.message.slice(0, 140).replace(/[.\s]*$/, '.')}` : 'Couldn’t reach Claude. Check your internet.');
+
+/* ---------- your Claude plan, through Claude Code on this laptop ----------
+   Claude Code signs in and keeps its own login; Nudge never sees it. It runs with no tools, no plugins and an empty folder, so it can only answer. */
+function findCode() {
+  const h = os.homedir(), w = process.platform === 'win32', exe = w ? 'claude.exe' : 'claude', E = process.env;
+  const spots = [path.join(h, '.local', 'bin', exe)];
+  if (w) spots.push(path.join(E.APPDATA || h, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', exe), path.join(E.LOCALAPPDATA || h, 'Microsoft', 'WinGet', 'Links', exe));
+  for (const d of (E.PATH || E.Path || '').split(path.delimiter)) if (path.isAbsolute(d)) spots.push(path.join(d, exe), path.join(d, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', exe));
+  return spots.find((x) => { try { return fs.statSync(x).size > 0; } catch { return false; } });
+}
+const room = () => { const d = path.join(app.getPath('userData'), 'claude-code'); fs.mkdirSync(d, { recursive: true }); return d; };
+const oops = (say) => Object.assign(new Error(say), { say });
+const SIGN_IN = 'Claude Code is here but not signed in. Open PowerShell, type claude, sign in with your Claude account, then try again.';
+function code(args, input = '', ms = 60000) {
+  const exe = findCode(); if (!exe) return Promise.reject(oops('Claude Code isn’t on this laptop yet. Install it, sign in once, then try again.'));
+  const env = { ...process.env }; for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) delete env[k]; // use the plan, never a stray paid key
+  return new Promise((ok, no) => {
+    const c = spawn(exe, args, { cwd: room(), env, windowsHide: true }); let out = '';
+    const t = setTimeout(() => { c.kill(); no(oops('Claude Code took too long to answer. Try again.')); }, ms);
+    c.stdout.on('data', (d) => { out += d; }); c.on('error', () => { clearTimeout(t); no(oops('Claude Code wouldn’t start. Try reinstalling it.')); });
+    c.on('close', () => { clearTimeout(t); try { ok(JSON.parse(out.slice(out.indexOf('{')))); } catch { no(oops('Claude Code gave an answer I couldn’t read. Updating it may help.')); } });
+    c.stdin.on('error', () => {}); c.stdin.end(input);
+  });
+}
+async function ask(system, text, smart) {
+  const f = path.join(room(), 'instructions.txt'); fs.writeFileSync(f, system);
+  const r = await code(['-p', '--output-format', 'json', '--tools', '', '--system-prompt-file', f, '--model', smart ? 'sonnet' : 'haiku', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands'], text);
+  if (!r.is_error) return String(r.result || ''); const m = String(r.result || '');
+  throw oops(r.api_error === 'no_credential' || /not logged in|\/login/i.test(m) ? SIGN_IN : /limit/i.test(m) ? 'You’ve reached your Claude plan’s limit for now.' : /overload|busy|529/i.test(m) ? 'Claude is busy right now. Try again in a minute.' : /connect|network|ENOTFOUND|fetch/i.test(m) ? 'Couldn’t reach Claude. Check your internet.' : `Claude Code said: ${m.slice(0, 140).replace(/[.\s]*$/, '.')}`);
+}
+async function connectPlan() {
+  try { const s = await code(['auth', 'status', '--json'], '', 20000); if (!s.loggedIn) return SIGN_IN; await ask('Reply with the word ok.', 'Say ok'); return ''; } catch (e) { return explain(e); }
+}
 
 async function connect(key) {
   key = String(key || '').trim(); if (!/^sk-ant-\S{20,}$/.test(key)) return 'That doesn’t look like a Claude API key. It starts with sk-ant-.';
@@ -60,19 +93,22 @@ function clean(out, tasks, now) { // never trust times or ids blindly
   }
   return { reply: String(out.reply || '').trim().slice(0, 600), changes: done };
 }
-async function think(text, tasks, smart) {
+async function think(text, tasks, smart, via) {
   const now = Date.now(), d = new Date(now); if (now - talkAt > 5 * 6e4) talk = [];
   const list = tasks.map((t) => ({ id: t.id, title: t.title, due: t.snooze || t.due ? local(t.snooze || t.due) : null, repeat: t.repeat || undefined, due_now: t.ringing || undefined }));
-  const said = { role: 'user', content: text };
-  const body = { model: smart ? MODELS.smart : MODELS.quick, max_tokens: 8000, output_config: { format: { type: 'json_schema', schema: SCHEMA } },
-    system: `${RULES}\n\nIt is ${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${local(now).slice(11)} local time.\nCurrent reminders (JSON):\n${JSON.stringify(list)}`, messages: [...talk, said] };
-  let r; const key = read();
-  try { r = await call(key, body); } catch (e) {
-    if (e.status !== 400 || /credit|billing/i.test(e.message)) throw e; // if this model won't take a schema, ask for the same JSON in words
-    delete body.output_config; body.system += `\n\nAnswer with one JSON object only, matching this schema:\n${JSON.stringify(SCHEMA)}`; r = await call(key, body);
+  const said = { role: 'user', content: text }, inWords = `\n\nAnswer with one JSON object only, no other text, matching this schema:\n${JSON.stringify(SCHEMA)}`;
+  const system = `${RULES}\n\nIt is ${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${local(now).slice(11)} local time.\nCurrent reminders (JSON):\n${JSON.stringify(list)}`;
+  let raw;
+  if (via === 'plan') raw = await ask(system + inWords, (talk.length ? `Earlier in this conversation:\n${talk.map((m) => `${m.role === 'user' ? 'User' : 'You'}: ${m.content}`).join('\n')}\n\nNow the user says:\n` : '') + text, smart);
+  else {
+    const body = { model: smart ? MODELS.smart : MODELS.quick, max_tokens: 8000, output_config: { format: { type: 'json_schema', schema: SCHEMA } }, system, messages: [...talk, said] }, key = read(); let r;
+    try { r = await call(key, body); } catch (e) {
+      if (e.status !== 400 || /credit|billing/i.test(e.message)) throw e; // if this model won't take a schema, ask for the same JSON in words
+      delete body.output_config; body.system += inWords; r = await call(key, body);
+    }
+    raw = (r.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
   }
-  const raw = (r.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(''), a = raw.indexOf('{'), z = raw.lastIndexOf('}');
-  const out = clean(JSON.parse(raw.slice(a, z + 1)), tasks, now);
-  talk = [...talk, said, { role: 'assistant', content: raw }].slice(-8); talkAt = now; return out;
+  const a = raw.indexOf('{'), z = raw.lastIndexOf('}'); let j; try { j = JSON.parse(raw.slice(a, z + 1)); } catch { if (a >= 0 || !raw.trim()) throw oops('Claude’s answer came back garbled. Try again.'); j = { reply: raw, changes: [] }; }
+  const out = clean(j, tasks, now); talk = [...talk, said, { role: 'assistant', content: raw }].slice(-8); talkAt = now; return out;
 }
-module.exports = { connected, connect, forget, think, explain, clean };
+module.exports = { hasKey, connect, connectPlan, forget, think, explain, clean };

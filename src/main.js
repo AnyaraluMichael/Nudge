@@ -9,7 +9,7 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.setAppUserModelId('com.michael.nudge');
 
 let win, tray, file, photoFile, photo = '', undo = null, menuOpen = false, quitting = false;
-let db = { tasks: [], settings: { mute: false, color: 'Marigold', nag: 120, pos: null, startup: null, sort: 'time', key: KEYS[0], wake: true, look: 'mark', smart: false } };
+let db = { tasks: [], settings: { mute: false, color: 'Marigold', nag: 120, pos: null, startup: null, sort: 'time', key: KEYS[0], wake: true, look: 'mark', smart: false, via: null } };
 let size = { w: 200, h: 44, mode: 'pill' }, cur = null, home = null;
 
 /* ---------- storage ---------- */
@@ -21,7 +21,8 @@ function load() {
 function save() {
   try { fs.mkdirSync(path.dirname(file), { recursive: true }); if (fs.existsSync(file)) fs.copyFileSync(file, file + '.bak'); fs.writeFileSync(file + '.tmp', JSON.stringify(db, null, 1)); fs.renameSync(file + '.tmp', file); } catch (e) { console.error(e); }
 }
-const state = () => ({ tasks: db.tasks, settings: { ...db.settings, color: COLORS[db.settings.color] || COLORS.Marigold, key: keyOk ? pretty(db.settings.key) : '' }, photo, brain: brain.connected() });
+const linked = () => (db.settings.via === 'plan' ? 'plan' : brain.hasKey() ? 'key' : '');
+const state = () => ({ tasks: db.tasks, settings: { ...db.settings, color: COLORS[db.settings.color] || COLORS.Marigold, key: keyOk ? pretty(db.settings.key) : '' }, photo, brain: linked() });
 const tell = (type, x) => win && !win.isDestroyed() && win.webContents.send('nudge', type, x);
 const commit = () => { save(); tell('state', state()); trayTip(); };
 
@@ -58,7 +59,7 @@ const on = {
   order(ids) { db.tasks.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); commit(); },
   sort(v) { if (v === 'mine' && db.settings.sort !== 'mine') { const at = (t) => t.snooze || t.due || Infinity; if (!db.settings.arranged) { db.tasks.sort((a, b) => at(a) - at(b) || 0); db.settings.arranged = true; } } db.settings.sort = v; commit(); },
   async think(text) {
-    let out; try { out = await brain.think(text, db.tasks, db.settings.smart); } catch (e) { console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
+    let out; try { out = await brain.think(text, db.tasks, db.settings.smart, linked()); } catch (e) { console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
     const before = JSON.stringify(db.tasks), now = Date.now(), shown = [];
     for (const c of out.changes) {
       let t = db.tasks.find((x) => x.id === c.id);
@@ -71,8 +72,10 @@ const on = {
     }
     if (shown.length) { undo = before; commit(); } tell('thought', { reply: out.reply, changes: shown });
   },
-  async connect(key) { const err = await brain.connect(key); if (!err) tell('state', state()); tell('connected', err); },
+  async connect(key) { const err = await brain.connect(key); if (!err) { db.settings.via = 'key'; commit(); } tell('connected', err); },
+  async usePlan() { const err = await brain.connectPlan(); if (!err) { db.settings.via = 'plan'; commit(); } tell('connected', err); },
   getKey() { shell.openExternal('https://platform.claude.com/settings/keys'); },
+  getCode() { shell.openExternal('https://code.claude.com/docs/en/quickstart'); },
   wakeAudio(x) { if (db.settings.wake && !talking) wakeUp().postMessage(x); },
   voice(v, before) { if (v === 'start') { talking = true; ears().postMessage({ type: 'start', before }); } else { if (v !== 'stop') talking = false; child?.postMessage({ type: v }); } },
   audio(samples) { child?.postMessage({ type: 'audio', samples }); },
@@ -176,7 +179,7 @@ const menu = () => {
     { label: 'Open my list', accelerator: LIST_KEY, registerAccelerator: false, click: () => summon(true) },
     { type: 'separator' },
     { label: 'Hey Nudge', submenu: [['Listening', true, false], ['Listening, extra sensitive', true, true], ['Off', false, false]].map(([label, w, k]) => ({ label, type: 'radio', checked: s.wake === w && (!w || !!s.keen === k), click: () => { s.wake = w; s.keen = k; const c = waker; waker = null; c?.kill(); commit(); } })) },
-    brain.connected() ? { label: 'Claude', submenu: [{ label: 'Quick (Haiku)', type: 'radio', checked: !s.smart, click: () => { s.smart = false; commit(); } }, { label: 'Deeper thinking, costs more (Sonnet)', type: 'radio', checked: s.smart, click: () => { s.smart = true; commit(); } }, { type: 'separator' }, { label: 'Disconnect Claude', click: () => { brain.forget(); commit(); } }] } : { label: 'Connect Claude…', click: () => { show(); win.focus(); tell('link'); } },
+    linked() ? { label: 'Claude', submenu: [{ label: linked() === 'plan' ? 'Using your Claude plan' : 'Using your API key', enabled: false }, { label: 'Change…', click: link }, { type: 'separator' }, { label: 'Quick (Haiku)', type: 'radio', checked: !s.smart, click: () => { s.smart = false; commit(); } }, { label: 'Deeper thinking, costs more (Sonnet)', type: 'radio', checked: s.smart, click: () => { s.smart = true; commit(); } }, { type: 'separator' }, { label: 'Disconnect Claude', click: () => { brain.forget(); s.via = null; commit(); } }] } : { label: 'Connect Claude…', click: link },
     { type: 'separator' },
     { label: 'Avatar', submenu: [...[['23, dark', 'mark'], ['23, light', 'light']].map(([label, look]) => ({ label, type: 'radio', checked: !photo && s.look === look, click: () => { s.look = look; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), ...Object.keys(COLORS).map((c) => ({ label: `Bell, ${c.toLowerCase()}`, type: 'radio', checked: !photo && s.look === 'bell' && s.color === c, click: () => { s.look = 'bell'; s.color = c; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), { type: 'separator' }, { label: 'Use my own picture…', type: photo ? 'checkbox' : 'normal', checked: !!photo, click: pickPhoto }] },
     { label: 'Tasks with no time', submenu: [radio('Nudge me every hour', 60), radio('Nudge me every 2 hours', 120), radio('Nudge me every 4 hours', 240), radio('Just stay on the island', 0)] },
@@ -192,6 +195,7 @@ const menu = () => {
 function trayTip() { if (tray) { const n = db.tasks.length; tray.setToolTip(n ? `Nudge: ${n} to remember. ${keyOk ? pretty(db.settings.key) + ' to speak' : ''}` : 'Nudge'); } }
 function summon(v) { show(); win.focus(); tell('open', { v }); }
 
+function link() { show(); win.focus(); tell('link'); }
 function talk() { show(); tell('talk'); }
 function keys() { // if another app already owns the shortcut, take the next free one
   globalShortcut.unregisterAll(); keyOk = false;
