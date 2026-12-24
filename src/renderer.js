@@ -192,41 +192,44 @@ async function startVoice(woken) {
 function release() { if (!S.settings.wake) closeMic(); avatar.classList.remove('hearing'); }
 function stopVoice(cancel) {
   const v = voice; if (!v) return; release();
-  if (cancel) { voice = null; nudge.send('voice', 'cancel'); return draw(); }
+  if (cancel) { if (v.stage === 'think') nudge.send('stopThinking'); voice = null; nudge.send('voice', 'cancel'); return draw(); }
   if (v.stage !== 'listen') return; v.stage = 'think'; $('vText').textContent = 'Writing it down'; $('voice').classList.add('thinking'); bars.forEach((b, i) => { b.style.transform = ''; b.style.animationDelay = `${i * 40}ms`; }); nudge.send('voice', 'stop');
 }
 function onLevel({ spoken, quiet }) { // finishes by itself after a pause
   if (!voice || voice.stage !== 'listen') return; if (spoken > .2) $('vText').textContent = quiet > 1.2 ? 'Anything else?' : 'Listening';
   if ((spoken > .3 && quiet > 2.4) || (spoken <= .3 && quiet > (voice.woken ? 5 : 8))) stopVoice();
 }
-function showHeard(head, items, undoable, settings, say = '') {
+function showHeard(head, items, undoable, settings, say = '', ask = null) {
   $('hSay').textContent = say;
-  release(); voice = null; heard = { settings, t0: Date.now() };
-  $('hHead').textContent = head; $('hList').innerHTML = items; $('hUndo').hidden = !undoable; $('hMore').lastElementChild.textContent = settings ? 'Open microphone settings' : undoable || say ? 'Say more' : 'Try again'; $('hMore').firstElementChild.style.display = settings ? 'none' : '';
-  draw(); clearTimeout(heardT); heardT = setTimeout(closeHeard, Math.max(7000, say.length * 75 + 3000));
+  release(); voice = null; heard = { settings, ask: !!ask, t0: Date.now() };
+  $('hHead').textContent = head; $('hList').innerHTML = items; $('hUndo').hidden = !undoable && !ask; $('hUndo').textContent = ask ? 'No' : 'Undo'; $('hMore').lastElementChild.textContent = ask ? 'Yes, do it' : settings ? 'Open microphone settings' : /^(?:Didn|Can)/.test(head) ? 'Try again' : 'Say more'; $('hMore').firstElementChild.style.display = settings || ask ? 'none' : '';
+  draw(); clearTimeout(heardT); heardT = setTimeout(closeHeard, ask ? 60000 : Math.max(7000, say.length * 75 + 3000));
 }
 function closeHeard() { if (!heard) return; if ($('heard').matches(':hover') && Date.now() - heard.t0 < 20000) { heardT = setTimeout(closeHeard, 2000); return; } heard = null; nudge.send('voice', 'idle'); draw(); }
 const fail = (msg, settings) => { nudge.send('voice', 'cancel'); showHeard(settings || msg.startsWith('No') ? 'Can’t hear you' : 'Didn’t catch that', `<li class="plain">${esc(msg)}</li>`, false, settings); };
 const CALL = /^\W*(?:(?:hey|hay|hi|he|a|okay|ok|and|they)\W+)?(?:k?nudge[ds]?|nadge|notch|nutch|natch|nach|nage|judge)\b\W*/i;
-const QUESTION = /^(?:what|which|how|when|who|where|why|should|do i|am i|is there|show|list|read|tell me (?:what|which|how))\b/i;
+let confirming = false; const DOING = /^(?:open|launch|find|move|copy|rename|delete|create|make|write|turn|play|pause|lock|mute|look|search|read)\b/i;
+const QUESTION = /^(?:what|which|how|when|who|where|why|should|do i|am i|is there|show|list|read|tell me|explain|can you|could you|who's|what's|how's)\b/i;
 const line = (kind, p) => `<li>${kind ? `<i>${kind}</i>` : ''}<b>${esc(p.title)}</b><span class="${p.due ? '' : 'plain'}">${kind === 'Done' || kind === 'Removed' ? '' : p.due ? when(p.due) + (p.repeat ? ' · ' + rep(p.repeat) : '') : 'No time, stays until you tick it off'}</span></li>`;
 function saveHere(text, note = '') { // no Claude: file it with the built-in rules
   const list = parseMany(text); if (!list.length) return fail('Say it again, a little closer to the microphone.');
   nudge.send('addMany', list); showHeard(list.length === 1 ? 'Got it' : `Got it, ${list.length} reminders`, list.map((p) => line('', p)).join(''), true, false, note); glad(); pop();
 }
 function onText(text) {
-  const v = voice; if (!v) return; if (v.woken) { const called = CALL.test(text); text = text.replace(CALL, ''); if (!called && !/\b(?:remind|remember|forget|nudge|add|buy|call|send)\b/i.test(text) && !QUESTION.test(text) && !parseMany(text).some((p) => p.due)) text = ''; } // overheard, not meant for me
+  const v = voice; if (!v) return; if (v.woken) { const called = CALL.test(text); text = text.replace(CALL, ''); if (!called && !/\b(?:remind|remember|forget|nudge|add|buy|call|send)\b/i.test(text) && !QUESTION.test(text) && !DOING.test(text) && !parseMany(text).some((p) => p.due)) text = ''; } // overheard, not meant for me
   if (!/[a-z0-9]{2}/i.test(text)) { if (!v.woken) return fail('Say it again, a little closer to the microphone.'); release(); voice = null; nudge.send('voice', 'idle'); return draw(); }
-  if (S.brain) { v.stage = 'think'; v.text = text; $('vText').textContent = 'Thinking'; $('voice').classList.add('thinking'); return nudge.send('think', text); }
-  if (QUESTION.test(text)) return showHeard('That needs Claude', '', false, false, 'I can save reminders on my own. To ask me questions, right-click me and choose Connect Claude.');
-  saveHere(text);
+  v.stage = 'think'; v.text = text; $('vText').textContent = 'Thinking'; $('voice').classList.add('thinking'); nudge.send('think', text);
+  setTimeout(() => { if (voice === v) $('vText').textContent = 'Still on it'; }, 9000);
 }
 function onThought(x) {
-  const v = voice; if (!v || v.stage !== 'think') return;
-  if (x.error) return QUESTION.test(v.text) ? showHeard('No answer this time', '', false, false, x.error) : saveHere(v.text, x.error + ' I saved this without it.');
-  const N = { add: 'Added', update: 'Changed', done: 'Done', delete: 'Removed' }, c = x.changes, only = c.length && c.every((y) => y.action === 'add');
-  showHeard(!c.length ? 'Here’s what I think' : only ? (c.length === 1 ? 'Got it' : `Got it, ${c.length} reminders`) : 'All updated', c.map((y) => line(only ? '' : N[y.action], y)).join(''), c.length > 0, false, x.reply || (c.length ? '' : 'Nothing to change there.'));
-  if (c.length) { glad(); pop(); }
+  const had = voice?.stage === 'think' ? voice : confirming ? { text: '' } : null; confirming = false; if (!had) return;
+  if (x.local) return QUESTION.test(had.text) ? showHeard('That needs Claude', '', false, false, 'I can save reminders, open apps and tell the time on my own. For anything else, right-click me and choose Connect Claude.') : saveHere(had.text);
+  if (x.error) return QUESTION.test(had.text) || DOING.test(had.text) ? showHeard('No answer this time', '', false, false, x.error) : saveHere(had.text, x.error + ' I saved this without it.');
+  const N = { add: 'Added', update: 'Changed', done: 'Done', delete: 'Removed' }, c = x.changes || [], did = x.did || [], ask = x.ask, only = c.length && !did.length && c.every((y) => y.action === 'add');
+  const few = (l) => l.slice(0, 6).map((t) => `<li><b>${esc(t)}</b></li>`).join('') + (l.length > 6 ? `<li class="plain">and ${l.length - 6} more</li>` : '');
+  showHeard(ask ? (ask.length === 1 ? 'Shall I?' : `Shall I? ${ask.length} steps`) : only ? (c.length === 1 ? 'Got it' : `Got it, ${c.length} reminders`) : did.length && !c.length && !x.undo ? 'On it' : c.length || did.length ? 'Done' : 'Nudge',
+    c.map((y) => line(only ? '' : N[y.action], y)).join('') + few(did) + (ask ? few(ask) : ''), (c.length > 0 && !ask) || !!x.undo, false, x.reply || (c.length || did.length || ask ? '' : 'Nothing to change there.'), ask);
+  if (c.length || did.length) { glad(); pop(); }
 }
 /* ---------- connecting Claude ---------- */
 const linkBusy = (on, msg = '') => { $('lGo').disabled = $('lPlan').disabled = on; $('lMsg').textContent = msg; $('lCode').hidden = on || !/isn’t on this laptop/.test(msg); layout(); };
@@ -234,10 +237,10 @@ function setLink(v) { linking = v; open = false; $('lKey').value = ''; linkBusy(
 $('lForm').onsubmit = (e) => { e.preventDefault(); $('lGo').click(); }; $('lClose').onclick = () => setLink(false); $('lGet').onclick = () => nudge.send('getKey'); $('lCode').onclick = () => nudge.send('getCode');
 $('lPlan').onclick = () => { linkBusy(true, 'Checking with Claude Code'); nudge.send('usePlan'); };
 $('lGo').onclick = () => { const k = $('lKey').value.trim(); if (!k) return $('lKey').focus(); linkBusy(true, 'Checking with Claude'); nudge.send('connect', k); };
-function onConnected(err) { if (err) return linkBusy(false, err); setLink(false); showHeard('Claude is connected', '', false, false, `${S.brain === 'plan' ? 'Using your Claude plan. ' : ''}Try “${S.settings.wake ? 'Hey Nudge, ' : ''}what should I do first today?”`); glad(); pop(); }
+function onConnected(err) { if (err) return linkBusy(false, err); setLink(false); showHeard('Claude is connected', '', false, false, `${S.brain === 'plan' ? 'Using your Claude plan. ' : ''}Try “${S.settings.wake ? 'Hey Nudge, ' : ''}what did I download this week?”`); glad(); pop(); }
 $('pillMic').onclick = $('mic').onclick = () => startVoice(); $('vStop').onclick = () => stopVoice(); $('vCancel').onclick = () => stopVoice(true);
-$('hUndo').onclick = () => { nudge.send('undo'); heard = null; nudge.send('voice', 'idle'); draw(); };
-$('hMore').onclick = () => { if (heard?.settings) { nudge.send('micSettings'); heard = null; nudge.send('voice', 'idle'); draw(); } else startVoice(); };
+$('hUndo').onclick = () => { nudge.send(heard?.ask ? 'no' : 'undo'); heard = null; nudge.send('voice', 'idle'); draw(); };
+$('hMore').onclick = () => { if (heard?.ask) { confirming = true; heard.ask = false; $('hMore').lastElementChild.textContent = 'Doing it'; return nudge.send('yes'); } if (heard?.settings) { nudge.send('micSettings'); heard = null; nudge.send('voice', 'idle'); draw(); } else startVoice(); };
 
 /* ---------- drag anywhere that isn't a control ---------- */
 let d = null;

@@ -16,5 +16,9 @@ const wait = (n) => new Promise((r) => setTimeout(r, n)), dir = fs.mkdtempSync(p
   await a.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('nudge', 'link')); await wait(800); await p.click('#lPlan');
   await p.waitForFunction(() => { const t = document.getElementById('lMsg').textContent; return t && !t.startsWith('Checking'); }, null, { timeout: 60000 }); desk('win-5-connect');
   const msg = await p.textContent('#lMsg'); console.log('Claude Code:', msg); if (!/not signed in/.test(msg)) throw new Error('Did not find Claude Code');
+  // questions and opening a real app, no Claude needed
+  await p.click('#lClose'); const say = async (t) => { await wait(500); await p.evaluate(() => document.querySelector('#pillMic').click()); await wait(700); await a.evaluate(({ BrowserWindow }, x) => BrowserWindow.getAllWindows()[0].webContents.send('nudge', 'text', { text: x }), t); await p.waitForFunction(() => document.getElementById('island').dataset.mode === 'heard', null, { timeout: 60000 }); const r = (await p.evaluate(() => document.getElementById('heard').innerText)).replace(/\n+/g, ' / '); console.log(t, '→', r); return r; };
+  if (!/It’s \d/.test(await say("What's the time today?"))) throw new Error('No time'); await p.keyboard.press('Escape'); await p.mouse.move(400, 540);
+  const before = execSync('tasklist').toString(); if (!/Open Notepad/.test(await say('Open Notepad for me'))) throw new Error('Did not open'); await wait(5000); desk('win-6-open'); if (/notepad/i.test(before) || !/notepad/i.test(execSync('tasklist').toString())) throw new Error('Notepad is not running'); console.log('Notepad is running');
   if (errs.length) throw new Error(errs.join('\n')); console.log('ok'); await a.evaluate(({ app }) => app.exit());
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -1,6 +1,6 @@
 const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, globalShortcut, dialog, powerMonitor, utilityProcess, safeStorage, shell, session } = require('electron');
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { nextOccurrence } = require('./parse'), brain = require('./brain');
+const { nextOccurrence } = require('./parse'), brain = require('./brain'), hands = require('./hands');
 const WIN_W = 440, WIN_H = 560, TOP = 12, MIN = 6e4;
 const KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Control+Alt+R', 'F9'], LIST_KEY = 'Control+Alt+N', pretty = (k) => k.replace('Control', 'Ctrl').replace(/\+/g, ' + ');
 const COLORS = { Marigold: ['#ffc145', '#2b1a00'], Coral: ['#ff8a70', '#330c02'], Mint: ['#6fe0b0', '#00281a'], Sky: ['#7cc4ff', '#001f38'], Lilac: ['#c3a6ff', '#1c0a40'] };
@@ -9,7 +9,7 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.setAppUserModelId('com.michael.nudge');
 
 let win, tray, file, photoFile, photo = '', undo = null, menuOpen = false, quitting = false;
-let db = { tasks: [], settings: { mute: false, color: 'Marigold', nag: 120, pos: null, startup: null, sort: 'time', key: KEYS[0], wake: true, look: 'mark', smart: false, via: null } };
+let db = { tasks: [], settings: { mute: false, color: 'Marigold', nag: 120, pos: null, startup: null, sort: 'time', key: KEYS[0], wake: true, look: 'mark', depth: 'sonnet', files: true, extra: [], via: null } };
 let size = { w: 200, h: 44, mode: 'pill' }, cur = null, home = null;
 
 /* ---------- storage ---------- */
@@ -27,7 +27,11 @@ const tell = (type, x) => win && !win.isDestroyed() && win.webContents.send('nud
 const commit = () => { save(); tell('state', state()); trayTip(); };
 
 /* ---------- reminders ---------- */
-let talking = false, keyOk = false;
+let talking = false, keyOk = false, thought = 0, waiting = null;
+const FILL = "(?:[\\s,.!]+(?:please|nudge|thanks|thank you|yes|do it|do that|go ahead|go on|that'?s fine|sure|okay|no|don'?t|leave it|cancel|it))*\\W*$";
+const YES = new RegExp(`^\\W*(?:yes|yeah|yep|yup|sure|okay|ok|do it|do that|go ahead|go on|please do|confirm)${FILL}`, 'i'), NO = new RegExp(`^\\W*(?:no|nope|don'?t|cancel|stop|leave it|never ?mind)${FILL}`, 'i');
+const hold = (list) => { if (!list?.length) return null; waiting = { list, at: Date.now() }; return list.map((a) => a.label); };
+const reach = () => [...hands.standard(), ...db.settings.extra.filter((d) => fs.existsSync(d))];
 function tick() {
   if (talking) return; // never ring over your own voice
   const now = Date.now(); let fresh = false, again = false;
@@ -59,7 +63,14 @@ const on = {
   order(ids) { db.tasks.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); commit(); },
   sort(v) { if (v === 'mine' && db.settings.sort !== 'mine') { const at = (t) => t.snooze || t.due || Infinity; if (!db.settings.arranged) { db.tasks.sort((a, b) => at(a) - at(b) || 0); db.settings.arranged = true; } } db.settings.sort = v; commit(); },
   async think(text) {
-    let out; try { out = await brain.think(text, db.tasks, db.settings.smart, linked()); } catch (e) { console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
+    const id = ++thought, mine = () => id === thought;
+    if (waiting && Date.now() - waiting.at < 9e4) { if (NO.test(text)) { waiting = null; return tell('thought', { reply: 'Okay, I’ve left it alone.', changes: [] }); } if (YES.test(text)) return on.yes(); } waiting = null;
+    const q = await hands.quick(text).catch(() => null); if (!mine()) return;
+    if (q && !q.miss) { const did = q.now ? await hands.perform(q.now, []) : null; return tell('thought', { reply: did?.failed.length ? 'That wouldn’t open.' : q.reply || '', changes: [], did: did?.done, ask: hold(q.ask) }); }
+    if (!linked()) return tell('thought', q ? { reply: `I couldn’t find ${q.miss} on this laptop.`, changes: [] } : { local: true });
+    const folders = db.settings.files ? reach() : [];
+    let out; try { const list = await hands.getApps(); out = await brain.think(text, db.tasks, db.settings.depth, linked(), { apps: list.map((a) => a.name).slice(0, 400), folders, files: folders.length && linked() === 'plan' ? hands.index(folders) : [] }); } catch (e) { if (!mine()) return; console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
+    if (!mine()) return; const todo = await hands.plan(out.actions, folders, out.looked), did = todo.now.length ? await hands.perform(todo.now, folders) : { done: [], failed: [] };
     const before = JSON.stringify(db.tasks), now = Date.now(), shown = [];
     for (const c of out.changes) {
       let t = db.tasks.find((x) => x.id === c.id);
@@ -70,8 +81,15 @@ const on = {
       else db.tasks = db.tasks.filter((x) => x !== t);
       shown.push({ action: c.action, title: t.title, due: t.snooze || t.due, repeat: t.repeat });
     }
-    if (shown.length) { undo = before; commit(); } tell('thought', { reply: out.reply, changes: shown });
+    if (shown.length) { undo = before; commit(); } tell('thought', { reply: [out.reply, ...todo.no, ...did.failed.map((x) => `I couldn’t do this: ${x}.`)].filter(Boolean).join(' '), changes: shown, did: did.done, ask: hold(todo.ask) });
   },
+  async yes() {
+    const w = waiting; waiting = null; if (!w) return tell('thought', { reply: 'That one has expired. Ask me again.', changes: [] });
+    const r = await hands.perform(w.list, db.settings.files ? reach() : []); undo = r.back.length ? { back: r.back } : undo;
+    tell('thought', { reply: r.failed.length ? `${r.failed.length} of ${w.list.length} didn’t work: ${r.failed.slice(0, 3).join(', ')}.` : '', changes: [], did: r.done, undo: r.back.length > 0 });
+  },
+  no() { waiting = null; },
+  stopThinking() { thought++; brain.cancel(); talking = false; },
   async connect(key) { const err = await brain.connect(key); if (!err) { db.settings.via = 'key'; commit(); } tell('connected', err); },
   async usePlan() { const err = await brain.connectPlan(); if (!err) { db.settings.via = 'plan'; commit(); } tell('connected', err); },
   getKey() { shell.openExternal('https://platform.claude.com/settings/keys'); },
@@ -82,7 +100,7 @@ const on = {
   micSettings() { shell.openExternal('ms-settings:privacy-microphone'); },
   done: finish,
   delete(id) { undo = JSON.stringify(db.tasks); db.tasks = db.tasks.filter((x) => x.id !== id); commit(); },
-  undo() { if (undo) { db.tasks = JSON.parse(undo); undo = null; commit(); } },
+  undo() { if (undo?.back) { hands.undo(undo.back); undo = null; } else if (undo) { db.tasks = JSON.parse(undo); undo = null; commit(); } },
   snooze({ id, by }) {
     const t = db.tasks.find((x) => x.id === id); if (!t) return; let s = Date.now() + by * MIN;
     if (by === 'tomorrow') { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); s = d.getTime(); }
@@ -164,6 +182,11 @@ function show() { if (!win.isVisible()) win.showInactive(); top(); }
 
 /* ---------- menu, tray ---------- */
 const startup = (v) => { db.settings.startup = v; save(); if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: v, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath }); };
+async function addFolder() {
+  menuOpen = true; const r = await dialog.showOpenDialog({ title: 'Choose a folder Nudge may use', properties: ['openDirectory'] }); menuOpen = false; if (r.canceled) return;
+  const d = r.filePaths[0], home = app.getPath('home'), rel = path.relative(d, home); if (path.parse(d).root === d || !rel || !rel.startsWith('..')) return dialog.showErrorBox('That’s too much to share', 'Choose a smaller folder, not a whole drive or your whole user folder. Those hold passwords and settings.');
+  if (!db.settings.extra.includes(d)) db.settings.extra.push(d); commit();
+}
 async function pickPhoto() {
   menuOpen = true;
   const r = await dialog.showOpenDialog({ title: 'Choose a picture for your avatar', filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg'] }], properties: ['openFile'] }); menuOpen = false;
@@ -179,7 +202,8 @@ const menu = () => {
     { label: 'Open my list', accelerator: LIST_KEY, registerAccelerator: false, click: () => summon(true) },
     { type: 'separator' },
     { label: 'Hey Nudge', submenu: [['Listening', true, false], ['Listening, extra sensitive', true, true], ['Off', false, false]].map(([label, w, k]) => ({ label, type: 'radio', checked: s.wake === w && (!w || !!s.keen === k), click: () => { s.wake = w; s.keen = k; const c = waker; waker = null; c?.kill(); commit(); } })) },
-    linked() ? { label: 'Claude', submenu: [{ label: linked() === 'plan' ? 'Using your Claude plan' : 'Using your API key', enabled: false }, { label: 'Change…', click: link }, { type: 'separator' }, { label: 'Quick (Haiku)', type: 'radio', checked: !s.smart, click: () => { s.smart = false; commit(); } }, { label: 'Deeper thinking, costs more (Sonnet)', type: 'radio', checked: s.smart, click: () => { s.smart = true; commit(); } }, { type: 'separator' }, { label: 'Disconnect Claude', click: () => { brain.forget(); s.via = null; commit(); } }] } : { label: 'Connect Claude…', click: link },
+    linked() ? { label: 'Claude', submenu: [{ label: linked() === 'plan' ? 'Using your Claude plan' : 'Using your API key', enabled: false }, { label: 'Change…', click: link }, { type: 'separator' }, ...[['Quick (Haiku)', 'haiku'], ['Smart (Sonnet)', 'sonnet'], ['Deepest, slower (Opus)', 'opus']].map(([label, d]) => ({ label, type: 'radio', checked: s.depth === d, click: () => { s.depth = d; commit(); } })), { type: 'separator' }, { label: 'Disconnect Claude', click: () => { brain.forget(); s.via = null; commit(); } }] } : { label: 'Connect Claude…', click: link },
+    { label: 'Files', submenu: [{ label: 'Let Nudge use my files', type: 'checkbox', checked: s.files, click: () => { s.files = !s.files; commit(); } }, { type: 'separator' }, ...hands.standard().map((d) => ({ label: path.basename(d), enabled: false })), ...s.extra.map((d) => ({ label: d, submenu: [{ label: 'Stop using this folder', click: () => { s.extra = s.extra.filter((x) => x !== d); commit(); } }] })), { type: 'separator' }, { label: 'Add a folder…', click: addFolder }] },
     { type: 'separator' },
     { label: 'Avatar', submenu: [...[['23, dark', 'mark'], ['23, light', 'light']].map(([label, look]) => ({ label, type: 'radio', checked: !photo && s.look === look, click: () => { s.look = look; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), ...Object.keys(COLORS).map((c) => ({ label: `Bell, ${c.toLowerCase()}`, type: 'radio', checked: !photo && s.look === 'bell' && s.color === c, click: () => { s.look = 'bell'; s.color = c; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), { type: 'separator' }, { label: 'Use my own picture…', type: photo ? 'checkbox' : 'normal', checked: !!photo, click: pickPhoto }] },
     { label: 'Tasks with no time', submenu: [radio('Nudge me every hour', 60), radio('Nudge me every 2 hours', 120), radio('Nudge me every 4 hours', 240), radio('Just stay on the island', 0)] },
@@ -217,7 +241,7 @@ app.whenReady().then(() => {
   tray.on('click', () => summon(true)); tray.on('right-click', () => tray.popUpContextMenu(menu()));
   for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => setTimeout(() => place(true), 300));
   powerMonitor.on('resume', () => { place(true); tick(); tell('rearm'); });
-  setInterval(tick, 1000); setInterval(() => win.isVisible() && !menuOpen && win.setAlwaysOnTop(true, 'screen-saver'), 15000); poll();
+  setTimeout(() => hands.getApps().catch(() => {}), 4000); setInterval(tick, 1000); setInterval(() => win.isVisible() && !menuOpen && win.setAlwaysOnTop(true, 'screen-saver'), 15000); poll();
 });
 ipcMain.on('nudge', (_e, type, x, more) => { if (Object.hasOwn(on, type)) on[type](x, more); });
 app.on('will-quit', () => globalShortcut.unregisterAll()); app.on('window-all-closed', () => {});

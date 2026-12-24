@@ -18,7 +18,7 @@ jobs:
           K=sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 && mkdir -p voice/wake && curl -fsSL https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$K.tar.bz2 | tar xj
           for p in encoder decoder joiner; do cp $K/$p-epoch-12-avg-2-chunk-16-left-64.int8.onnx voice/wake/$p.onnx; done; cp $K/tokens.txt voice/wake/ && cp src/wake-words.txt voice/wake/keywords.txt && rm -rf $K
       - run: npm ci && node node_modules/electron/install.js
-      - run: node test/speech.js && npm run dist
+      - run: node test/speech.js && npm run build && npx electron test/hands.js && npm run dist
       - name: Install it and speak to it, like a person would
         run: |
           cp "dist/Nudge Setup.exe" setup.exe && powershell -c "Start-Process ./setup.exe -ArgumentList '/S' -Wait"

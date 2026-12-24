@@ -1,0 +1,119 @@
+// What Nudge can do on the laptop. Opening things is instant. Anything that changes a file is described first and only runs after a yes.
+const { app, shell } = require('electron'), fs = require('fs'), path = require('path'), { spawn, execFile } = require('child_process');
+const WIN = process.platform === 'win32';
+const run = (exe, args, ms = 20000) => new Promise((ok) => execFile(exe, args, { windowsHide: true, timeout: ms, maxBuffer: 2e7, encoding: 'utf8' }, (e, out) => ok(e ? '' : out)));
+const PS = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+const ps = (s, ms) => run(PS, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(s, 'utf16le').toString('base64')], ms);
+
+/* ---------- apps and games ---------- */
+let apps = [], appsAt = 0, loading = null;
+const ls = (d) => { try { return fs.readdirSync(d); } catch { return []; } }, cat = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+async function findApps() {
+  const out = new Map(), add = (name, open) => { name = String(name || '').trim(); if (name && !/\b(uninstall|readme|release notes|help|manual|website|documentation)\b/i.test(name) && !out.has(name.toLowerCase())) out.set(name.toLowerCase(), { name, open }); };
+  if (!app.isPackaged && process.env.NUDGE_TEST_APPS) JSON.parse(process.env.NUDGE_TEST_APPS).forEach((n) => add(n, { test: n }));
+  if (WIN) {
+    const steam = (await run('reg.exe', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'])).match(/SteamPath\s+REG_SZ\s+(.+)/)?.[1]?.trim();
+    if (steam) for (const lib of new Set([steam, ...[...cat(path.join(steam, 'steamapps', 'libraryfolders.vdf')).matchAll(/"path"\s+"([^"]+)"/g)].map((m) => m[1].replace(/\\\\/g, '\\'))])) for (const f of ls(path.join(lib, 'steamapps'))) if (/^appmanifest_\d+\.acf$/.test(f)) { const t = cat(path.join(lib, 'steamapps', f)); add(t.match(/"name"\s+"([^"]+)"/)?.[1], { url: `steam://rungameid/${f.match(/\d+/)[0]}` }); }
+    const epic = path.join(process.env.ProgramData || 'C:\\ProgramData', 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests');
+    for (const f of ls(epic)) if (f.endsWith('.item')) try { const j = JSON.parse(cat(path.join(epic, f))); add(j.DisplayName, { url: `com.epicgames.launcher://apps/${encodeURIComponent(j.AppName)}?action=launch&silent=true` }); } catch {}
+    try { for (const a of [].concat(JSON.parse(await ps('[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress', 40000) || '[]'))) if (a.AppID && !/^https?:/i.test(a.AppID)) add(a.Name, { id: a.AppID }); } catch {}
+    for (const d of [app.getPath('desktop'), path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop')]) for (const f of ls(d)) if (/\.(lnk|url)$/i.test(f)) add(f.replace(/\.\w+$/, ''), { file: path.join(d, f) });
+  }
+  apps = [...out.values()]; appsAt = Date.now(); return apps;
+}
+const getApps = (fresh) => ((fresh || !appsAt || Date.now() - appsAt > 6e5) ? (loading = loading || findApps().finally(() => { loading = null; })) : Promise.resolve(apps));
+const N = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, twenty: 20, thirty: 30 };
+const words = (s) => s.toLowerCase().replace(/\btwenty[ -](one|two|three|four|five|six|seven|eight|nine)\b/g, (_, x) => 20 + N[x]).replace(/&/g, ' and ').replace(/([a-z])(\d)/g, '$1 $2').replace(/['’.]/g, '').split(/[^a-z0-9+#]+/).filter(Boolean).map((w) => (w in N ? String(N[w]) : w));
+const ALIAS = [[/\bfifa\b/i, 'ea sports fc'], [/\b(?:vs|v s) ?code\b/i, 'visual studio code'], [/\bchrome\b/i, 'google chrome'], [/\b(?:file )?explorer\b|\bmy files\b/i, 'file explorer'], [/\bpowerpoint\b/i, 'powerpoint'], [/\bwhats ?app\b/i, 'whatsapp'], [/\bgenshin\b(?! impact)/i, 'genshin impact']];
+function match(q, list = apps) { // returns { app, sure }
+  const forms = [q, ...ALIAS.filter(([r]) => r.test(q)).map(([r, to]) => q.replace(r, to))]; let best = null;
+  for (const f of forms) {
+    const want = words(f).filter((w) => !['the', 'my', 'app', 'game', 'please', 'a', 'program'].includes(w)); if (!want.length) continue; const nums = want.filter((w) => /^\d+$/.test(w)), names = want.filter((w) => !/^\d+$/.test(w));
+    for (const a of list) {
+      const have = words(a.name), hn = have.filter((w) => /^\d+$/.test(w)), hit = names.filter((w) => have.includes(w) || (w.length > 3 && have.some((h) => h.startsWith(w) || h === w + 's'))).length;
+      if (!names.length ? have.join() !== want.join() : hit < names.length && have.join('') !== want.join('')) continue;
+      const numsOk = nums.every((n) => hn.includes(n)), score = 100 - Math.abs(have.length - want.length) * 4 + (have.join() === want.join() ? 50 : 0) - (numsOk ? 0 : 60) - (f === q ? 0 : 3) + (nums.length ? 0 : Math.max(0, ...hn.map(Number).filter((x) => x < 100)) / 100);
+      if (!best || score > best.score) best = { app: a, score, sure: numsOk && score > 78 };
+    }
+  }
+  return best;
+}
+async function launch(a) {
+  const o = a.open; if (o.test) return; if (o.url) return shell.openExternal(o.url); if (o.file) { const e = await shell.openPath(o.file); if (e) throw new Error(e); return; }
+  spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), [`shell:AppsFolder\\${o.id}`], { detached: true, stdio: 'ignore' }).unref();
+}
+
+/* ---------- folders it may look in ---------- */
+const standard = () => ['desktop', 'documents', 'downloads', 'pictures', 'videos', 'music'].map((k) => { try { return app.getPath(k); } catch { return ''; } }).filter((d) => d && fs.existsSync(d));
+const real = (p) => { let q = path.resolve(p), tail = []; for (;;) { try { return path.join(fs.realpathSync.native(q), ...tail); } catch { const up = path.dirname(q); if (up === q) return path.resolve(p); tail.unshift(path.basename(q)); q = up; } } };
+const low = (s) => (WIN ? s.toLowerCase() : s);
+function allowed(p, folders) { // must sit inside a folder the user allowed, after following links
+  if (!p || !path.isAbsolute(p) || /^\\\\/.test(p)) return false; const r = low(real(p));
+  return folders.some((f) => { const b = low(real(f)); return r !== b && r.startsWith(b.endsWith(path.sep) ? b : b + path.sep); });
+}
+const SKIP = /^(\.|node_modules$|\$recycle|appdata$|__pycache__$)/i;
+function index(folders, cap = 20000) {
+  const out = [], q = folders.map((d) => [d, 0]), end = Date.now() + 4000;
+  while (q.length && out.length < cap && Date.now() < end) { const [d, n] = q.shift(); let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { continue; }
+    for (const e of es) { if (SKIP.test(e.name) || e.isSymbolicLink()) continue; const p = path.join(d, e.name); if (e.isDirectory()) { out.push({ p: p + path.sep, m: 0, s: 0 }); if (n < 7) q.push([p, n + 1]); } else if (e.isFile()) try { const s = fs.statSync(p); out.push({ p, m: s.mtimeMs, s: s.size }); } catch {} } }
+  return out;
+}
+
+/* ---------- doing ---------- */
+const RUNS = /\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msix|appx|scr|pif|reg|hta|cpl|jar|lnk|url|scf|inf|py|pyw|application|appref-ms|chm|iso|img|vhd|vhdx|settingcontent-ms|library-ms|website|one)$/i;
+const OPENERS = ['open_app', 'open_file', 'show_in_folder', 'open_url', 'control'], CHANGES = ['move', 'copy', 'make_folder', 'write_file', 'recycle'], TEXT = /\.(txt|md|csv)$/i;
+const CONTROL = { mute: [173, 'Mute or unmute'], volume_down: [174, 'Turn the volume down'], volume_up: [175, 'Turn the volume up'], next_track: [176, 'Next track'], previous_track: [177, 'Previous track'], play_pause: [179, 'Play or pause'], lock: [0, 'Lock the laptop'] };
+const base = (p) => path.basename(p) || p;
+/* Splits what Claude asked for into: do now, ask first, refuse. Nothing here trusts the request. */
+async function plan(actions, folders, readFiles) {
+  const now = [], ask = [], no = [];
+  for (const a of (Array.isArray(actions) ? actions : []).slice(0, 200)) {
+    const p = String(a.path || ''), to = String(a.to || '');
+    if (a.do === 'open_app') { await getApps(); let m = match(p); if (!m) { await getApps(true); m = match(p); } if (!m) no.push(`I couldn’t find ${p} on this laptop.`); else (m.sure ? now : ask).push({ do: 'open_app', app: m.app, label: `Open ${m.app.name}` }); }
+    else if (a.do === 'open_url') { let u; try { u = new URL(p); } catch {} if (!u || !/^https?:$/.test(u.protocol) || u.username) no.push('That web address didn’t look right.'); else (readFiles ? ask : now).push({ do: 'open_url', path: u.href, label: `Open ${u.hostname.replace(/^www\./, '')}${readFiles ? u.pathname + u.search : ''}`.slice(0, 160) }); }
+    else if (a.do === 'control') { if (CONTROL[p]) now.push({ do: 'control', path: p, label: CONTROL[p][1] }); }
+    else if (a.do === 'open_file' || a.do === 'show_in_folder') {
+      const root = folders.some((f) => low(real(f)) === low(real(p || '.')));
+      if (!(root || allowed(p, folders))) no.push('That’s outside the folders you’ve allowed me.'); else if (!fs.existsSync(p)) no.push(`I couldn’t find ${base(p)}.`); else if (a.do === 'open_file' && RUNS.test(p)) ask.push({ do: 'open_file', path: p, label: `Run ${base(p)}` }); else now.push({ do: a.do, path: p, label: a.do === 'open_file' ? `Open ${base(p)}` : `Show ${base(p)} in its folder` });
+    } else if (CHANGES.includes(a.do)) {
+      if (!allowed(p, folders) || (to && !allowed(to, folders))) { no.push('That’s outside the folders you’ve allowed me.'); continue; }
+      const src = ['move', 'copy', 'recycle'].includes(a.do); if (src && !fs.existsSync(p)) { no.push(`I couldn’t find ${base(p)}.`); continue; } if (['move', 'copy'].includes(a.do) && !to) continue;
+      if (a.do === 'write_file' && !TEXT.test(p)) { no.push('I can only write text, Markdown and CSV files.'); continue; } if (a.do === 'move' && RUNS.test(to) && !RUNS.test(p)) { no.push('I won’t turn a file into a program.'); continue; }
+      const same = path.dirname(p) === path.dirname(to), L = { move: same ? `Rename ${base(p)} to ${base(to)}` : `Move ${base(p)} to ${base(path.dirname(to))}${base(to) !== base(p) ? ` as ${base(to)}` : ''}`, copy: `Copy ${base(p)} to ${base(path.dirname(to))}`, make_folder: `Make a folder called ${base(p)}`, write_file: `Create ${base(p)} in ${base(path.dirname(p))}`, recycle: `Move ${base(p)} to the Recycle Bin` };
+      ask.push({ do: a.do, path: p, to, content: String(a.content || '').slice(0, 2e5), label: L[a.do] });
+    }
+  }
+  return { now, ask, no: [...new Set(no)] };
+}
+const free = (p) => { if (!fs.existsSync(p)) return p; const e = path.extname(p), b = p.slice(0, p.length - e.length); for (let i = 2; ; i++) if (!fs.existsSync(`${b} (${i})${e}`)) return `${b} (${i})${e}`; }; // never overwrite
+async function perform(list, folders) {
+  const done = [], failed = [], back = [];
+  for (const a of list) try {
+    if (CHANGES.includes(a.do) && (!allowed(a.path, folders) || (a.to && !allowed(a.to, folders)))) throw new Error('outside');
+    if (a.do === 'open_app') await launch(a.app);
+    else if (a.do === 'open_url') await shell.openExternal(a.path);
+    else if (a.do === 'open_file') { const e = await shell.openPath(a.path); if (e) throw new Error(e); }
+    else if (a.do === 'show_in_folder') shell.showItemInFolder(a.path);
+    else if (a.do === 'control') { if (a.path === 'lock') spawn('rundll32.exe', ['user32.dll,LockWorkStation'], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); else await ps(`$s=New-Object -ComObject WScript.Shell; 1..${/^volume/.test(a.path) ? 5 : 1} | % { $s.SendKeys([char]${CONTROL[a.path][0]}) }`); }
+    else if (a.do === 'move') { const to = free(a.to); fs.mkdirSync(path.dirname(to), { recursive: true }); try { fs.renameSync(a.path, to); } catch (e) { if (e.code !== 'EXDEV') throw e; fs.cpSync(a.path, to, { recursive: true, errorOnExist: true, force: false }); await shell.trashItem(a.path); } back.unshift({ move: [to, a.path] }); }
+    else if (a.do === 'copy') { const to = free(a.to); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.cpSync(a.path, to, { recursive: true, errorOnExist: true, force: false }); back.unshift({ trash: to }); }
+    else if (a.do === 'make_folder') { if (!fs.existsSync(a.path)) { fs.mkdirSync(a.path, { recursive: true }); back.unshift({ rmdir: a.path }); } }
+    else if (a.do === 'write_file') { const to = free(a.path); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, a.content, { flag: 'wx' }); back.unshift({ trash: to }); }
+    else if (a.do === 'recycle') await shell.trashItem(a.path);
+    done.push(a.label);
+  } catch (e) { failed.push(a.label); console.error('hands', a.do, e.message); }
+  return { done, failed, back, final: list.some((a) => a.do === 'recycle') };
+}
+async function undo(back) { for (const b of back) try { if (b.move) { if (!fs.existsSync(b.move[1])) fs.renameSync(...b.move); } else if (b.trash) await shell.trashItem(b.trash); else fs.rmdirSync(b.rmdir); } catch {} }
+
+/* ---------- things that need no thinking ---------- */
+async function quick(text) {
+  const t = text.trim().replace(/[?.!,\s]+$/, '').replace(/^(?:please|can you|could you|will you|i want you to|i need you to)\s+/i, '').replace(/\s+(?:for me|please|now|right now)$/i, ''), d = new Date();
+  if (/^(?:what(?:'s|’s| is)?|tell me)\s+(?:the\s+)?(?:current\s+)?time(?:\s+(?:is it|it is|now|today))*$/i.test(t) || /^what time is it(?: now)?$/i.test(t)) return { reply: `It’s ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.` };
+  if (/^(?:what(?:'s|’s| is)?|tell me)\s+(?:the\s+)?(?:today(?:'s|’s)?\s+)?(?:date|day)(?:\s+(?:is it|it is|today|is today))*$/i.test(t) || /^what(?:'s| is) today$/i.test(t)) return { reply: `It’s ${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}.` };
+  const m = t.match(/^(?:open|launch|start|run|play)(?: up)?\s+(.{2,60})$/i); if (!m || /\b(?:and|then|at \d|by \d|tomorrow|tonight|every|file|folder|document|website)\b/i.test(m[1])) return null;
+  await getApps(); let x = match(m[1]); if (!x) { await getApps(true); x = match(m[1]); }
+  if (!x) return /^(?:start|play|run)/i.test(t) ? null : { miss: m[1] }; if (/^(?:start|run|play)/i.test(t) && !x.sure) return null;
+  return x.sure ? { now: [{ do: 'open_app', app: x.app, label: `Open ${x.app.name}` }] } : { reply: `I couldn’t find ${m[1].replace(/^./, (c) => c.toUpperCase())} exactly. The closest is ${x.app.name}.`, ask: [{ do: 'open_app', app: x.app, label: `Open ${x.app.name}` }] };
+}
+module.exports = { getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };
