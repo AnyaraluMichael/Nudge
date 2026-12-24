@@ -21,7 +21,10 @@ async function findApps() {
   }
   apps = [...out.values()]; appsAt = Date.now(); return apps;
 }
-const getApps = (fresh) => ((fresh || !appsAt || Date.now() - appsAt > 6e5) ? (loading = loading || findApps().finally(() => { loading = null; })) : Promise.resolve(apps));
+const getApps = (fresh) => {
+  if (fresh || !appsAt || Date.now() - appsAt > 18e5) loading = loading || findApps().finally(() => { loading = null; });
+  return fresh || !appsAt ? loading || Promise.resolve(apps) : Promise.resolve(apps); // an old list is good enough while a new one loads
+};
 const N = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, twenty: 20, thirty: 30 };
 const words = (s) => s.toLowerCase().replace(/\btwenty[ -](one|two|three|four|five|six|seven|eight|nine)\b/g, (_, x) => 20 + N[x]).replace(/&/g, ' and ').replace(/([a-z])(\d)/g, '$1 $2').replace(/['’.]/g, '').split(/[^a-z0-9+#]+/).filter(Boolean).map((w) => (w in N ? String(N[w]) : w));
 const ALIAS = [[/\bfifa\b/i, 'ea sports fc'], [/\b(?:vs|v s) ?code\b/i, 'visual studio code'], [/\bchrome\b/i, 'google chrome'], [/\b(?:file )?explorer\b|\bmy files\b/i, 'file explorer'], [/\bpowerpoint\b/i, 'powerpoint'], [/\bwhats ?app\b/i, 'whatsapp'], [/\bgenshin\b(?! impact)/i, 'genshin impact']];
@@ -52,11 +55,17 @@ function allowed(p, folders) { // must sit inside a folder the user allowed, aft
   return folders.some((f) => { const b = low(real(f)); return r !== b && r.startsWith(b.endsWith(path.sep) ? b : b + path.sep); });
 }
 const SKIP = /^(\.|node_modules$|\$recycle|appdata$|__pycache__$)/i;
-function index(folders, cap = 20000) {
-  const out = [], q = folders.map((d) => [d, 0]), end = Date.now() + 4000;
-  while (q.length && out.length < cap && Date.now() < end) { const [d, n] = q.shift(); let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { continue; }
-    for (const e of es) { if (SKIP.test(e.name) || e.isSymbolicLink()) continue; const p = path.join(d, e.name); if (e.isDirectory()) { out.push({ p: p + path.sep, m: 0, s: 0 }); if (n < 7) q.push([p, n + 1]); } else if (e.isFile()) try { const s = fs.statSync(p); out.push({ p, m: s.mtimeMs, s: s.size }); } catch {} } }
+let files = { key: '', list: [], at: 0 }, walking = null;
+async function walk(folders, cap = 20000) {
+  const out = [], q = folders.map((d) => [d, 0]), end = Date.now() + 20000, fp = fs.promises;
+  while (q.length && out.length < cap && Date.now() < end) { const [d, n] = q.shift(); let es; try { es = await fp.readdir(d, { withFileTypes: true }); } catch { continue; }
+    await Promise.all(es.map(async (e) => { if (SKIP.test(e.name) || e.isSymbolicLink()) return; const p = path.join(d, e.name); if (e.isDirectory()) { out.push({ p: p + path.sep, m: 0, s: 0 }); if (n < 7) q.push([p, n + 1]); } else if (e.isFile()) try { const s = await fp.stat(p); out.push({ p, m: s.mtimeMs, s: s.size }); } catch {} })); }
   return out;
+}
+function index(folders) { // answers at once from the last list and refreshes it behind the scenes; only the very first list is waited for
+  const key = folders.join('|'); if (!folders.length) return Promise.resolve([]);
+  if (!walking && (files.key !== key || Date.now() - files.at > 45000)) walking = walk(folders).then((list) => { files = { key, list, at: Date.now() }; return list; }).finally(() => { walking = null; });
+  return files.key === key ? Promise.resolve(files.list) : walking.then(() => files.list);
 }
 
 /* ---------- doing ---------- */

@@ -121,4 +121,9 @@ function parseMany(text, now = Date.now()) {
   const list = speech.split(text, (x) => { const p = parse(x, now); return !!p.due; });
   return list.map((x) => ({ ...parse(x, now), text: x }));
 }
-module.exports = { parse, parseMany, nextOccurrence };
+function clearCut(text, now = Date.now()) { // "remind me to call mum at 5": one task, a time, an obvious request
+  const t = speech.strip(text.trim()), asked = /\b(?:remind me|set (?:me )?(?:a|the) reminder|don'?t let me forget)\b/i.test(text); if (!asked || text.length > 110 || /[?]/.test(text)) return false;
+  if (/\b(?:and|also|then|before|after|when|if|instead|change|move|cancel|delete|steps|plan|file|folder|actually|no wait|sorry|except|until|unless|or)\b/i.test(t)) return false;
+  const l = parseMany(text, now); return l.length === 1 && !!l[0].due && /^(?!(?:this|that|it|the|something|them|him|her|reminder)\b)\w{3,}/i.test(l[0].title) && l[0].title.split(' ').length <= 9 && !/\b(?:remind|reminder|remainder|i|you|want|need|at|by|mind)\b/i.test(l[0].title) && !/\d/.test(l[0].title);
+}
+module.exports = { clearCut, parse, parseMany, nextOccurrence };

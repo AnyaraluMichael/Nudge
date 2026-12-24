@@ -199,9 +199,9 @@ function stopVoice(cancel) {
   if (cancel) { if (v.stage === 'think') nudge.send('stopThinking'); voice = null; nudge.send('voice', 'cancel'); return draw(); }
   if (v.stage !== 'listen') return; v.stage = 'think'; $('vText').textContent = 'Writing it down'; $('voice').classList.add('thinking'); bars.forEach((b, i) => { b.style.transform = ''; b.style.animationDelay = `${i * 40}ms`; }); nudge.send('voice', 'stop');
 }
-function onLevel({ spoken, quiet }) { // finishes by itself after a pause
-  if (!voice || voice.stage !== 'listen') return; if (spoken > .2) $('vText').textContent = quiet > 1.2 ? 'Anything else?' : 'Listening';
-  if ((spoken > .3 && quiet > 2.4) || (spoken <= .3 && quiet > (voice.woken ? 5 : 8))) stopVoice();
+function onLevel({ spoken, quiet, need = 2.4 }) { // finishes by itself after a pause
+  if (!voice || voice.stage !== 'listen') return; if (spoken > .2) $('vText').textContent = quiet > 1.2 && need > 2 ? 'Go on' : 'Listening';
+  if ((spoken > .3 && quiet > need) || (spoken <= .3 && quiet > (voice.woken ? 5 : 8))) stopVoice();
 }
 function showHeard(head, items, undoable, settings, say = '', ask = null) {
   $('hSay').textContent = say;

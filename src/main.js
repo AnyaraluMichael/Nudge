@@ -1,6 +1,6 @@
 const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, globalShortcut, dialog, powerMonitor, utilityProcess, safeStorage, shell, session } = require('electron');
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { nextOccurrence } = require('./parse'), brain = require('./brain'), hands = require('./hands');
+const { nextOccurrence, clearCut } = require('./parse'), brain = require('./brain'), hands = require('./hands');
 const WIN_W = 440, WIN_H = 560, TOP = 12, MIN = 6e4;
 const KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Control+Alt+R', 'F9'], LIST_KEY = 'Control+Alt+N', pretty = (k) => k.replace('Control', 'Ctrl').replace(/\+/g, ' + ');
 const PHRASES = [{ id: 'hey-michael', say: 'Hey Michael' }, { id: 'michael', say: 'Michael' }, { id: 'hey-guru', say: 'Hey Guru' }], phrase = () => PHRASES.find((p) => p.id === db.settings.phrase) || PHRASES[0];
@@ -69,9 +69,10 @@ const on = {
     if (waiting && Date.now() - waiting.at < 9e4) { if (NO.test(text)) { waiting = null; return tell('thought', { reply: 'Okay, I’ve left it alone.', changes: [] }); } if (YES.test(text)) return on.yes(); } waiting = null;
     const q = await hands.quick(text).catch(() => null); if (!mine()) return;
     if (q && !q.miss) { const did = q.now ? await hands.perform(q.now, []) : null; return tell('thought', { reply: did?.failed.length ? 'That wouldn’t open.' : q.reply || '', changes: [], did: did?.done, ask: hold(q.ask) }); }
+    if (!q && clearCut(text)) { brain.cool(); return tell('thought', { local: true }); } // a plain reminder needs no thinking
     if (!linked()) return tell('thought', q ? { reply: `I couldn’t find ${q.miss} on this laptop.`, changes: [] } : { local: true });
     const folders = db.settings.files ? reach() : [];
-    let out; try { const list = await hands.getApps(); out = await brain.think(text, db.tasks, db.settings.depth, linked(), { apps: list.map((a) => a.name).slice(0, 400), folders, files: folders.length && linked() === 'plan' ? hands.index(folders) : [] }); } catch (e) { if (!mine()) return; console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
+    let out; try { const list = await hands.getApps(); out = await brain.think(text, db.tasks, db.settings.depth, linked(), { apps: list.map((a) => a.name).slice(0, 400), folders, files: linked() === 'plan' ? await hands.index(folders) : [] }); } catch (e) { if (!mine()) return; console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
     if (!mine()) return; const todo = await hands.plan(out.actions, folders, out.looked), did = todo.now.length ? await hands.perform(todo.now, folders) : { done: [], failed: [] };
     const before = JSON.stringify(db.tasks), now = Date.now(), shown = [];
     for (const c of out.changes) {
@@ -100,7 +101,7 @@ const on = {
   applyUpdate() { if (update.state !== 'ready') return; save(); quitting = true; updater.quitAndInstall(true, true); },
   mic(x) { micProblem = x; },
   wakeAudio(x) { if (db.settings.wake && !talking) wakeUp().postMessage(x); },
-  voice(v, before) { if (v === 'start') { talking = true; ears().postMessage({ type: 'start', before }); } else { if (v !== 'stop') talking = false; child?.postMessage({ type: v }); } },
+  voice(v, before) { if (v === 'start') { talking = true; if (linked() === 'plan') { const f = db.settings.files ? reach() : []; brain.warmUp(db.settings.depth, f); hands.index(f); } ears().postMessage({ type: 'start', before }); } else { if (v !== 'stop') { talking = false; if (v === 'cancel') brain.cool(); } child?.postMessage({ type: v }); } },
   audio(samples) { child?.postMessage({ type: 'audio', samples }); },
   micSettings() { shell.openExternal('ms-settings:privacy-microphone'); },
   done: finish,
@@ -124,16 +125,16 @@ function updates(ask) {
     updater.on('update-available', (i) => { update = { state: 'loading', v: i.version }; }); updater.on('update-not-available', () => { update = { state: 'latest' }; });
     updater.on('download-progress', (p) => { update.pct = Math.round(p.percent); });
     updater.on('update-downloaded', (i) => { update = { state: 'ready', v: i.version }; tell('update', { v: i.version }); });
-    updater.on('error', (e) => { console.error('update', String(e.message).slice(0, 200)); if (update.state !== 'ready') update = { state: 'failed' }; });
+    updater.on('error', (e) => { console.error('update', String(e.message).slice(0, 200)); if (update.state !== 'ready') update = { state: 'failed', why: /ERR_INTERNET|NAME_NOT_RESOLVED|ADDRESS_UNREACHABLE|NETWORK_CHANGED/i.test(e.message) ? 'There’s no internet connection right now.' : /\b404\b/.test(e.message) ? 'GitHub says the update page isn’t there. If it was just made public, give it a few minutes.' : /\b(?:403|429)\b/.test(e.message) ? 'GitHub is turning away requests right now. Try again later.' : /CERT|SSL|PROXY|TUNNEL|BLOCKED/i.test(e.message) ? 'Something on this network is blocking the update page.' : `The check failed: ${String(e.message).split('\n')[0].slice(0, 120)}` }; });
   }
   if (update.state === 'ready') return ask && tell('update', { v: update.v }); if (update.state === 'loading') return;
-  updater.checkForUpdates().catch(() => {}).then(() => { if (ask) tell('note', update.state === 'latest' ? ['You’re up to date', `This is Guru ${app.getVersion()}, the newest version.`] : update.state === 'loading' ? ['Update found', `Guru ${update.v} is downloading. I’ll tell you when it’s ready.`] : update.state === 'failed' ? ['Couldn’t check', 'I couldn’t reach the update page. Check your internet and try again.'] : null); });
+  updater.checkForUpdates().catch(() => {}).then(() => { if (ask) tell('note', update.state === 'latest' ? ['You’re up to date', `This is Guru ${app.getVersion()}, the newest version.`] : update.state === 'loading' ? ['Update found', `Guru ${update.v} is downloading. I’ll tell you when it’s ready.`] : update.state === 'failed' ? ['Couldn’t check', update.why] : null); });
 }
 
 /* ---------- speech engine: starts when you talk, leaves memory after 10 quiet minutes ---------- */
 let child = null, restT;
 function ears() {
-  clearTimeout(restT); restT = setTimeout(() => { const c = child; child = null; c?.kill(); }, 10 * MIN);
+  clearTimeout(restT); restT = setTimeout(() => { const c = child; child = null; c?.kill(); }, 60 * MIN);
   if (child) return child;
   const c = child = utilityProcess.fork(path.join(__dirname, 'ears.js'), [app.isPackaged ? path.join(process.resourcesPath, 'voice') : path.join(__dirname, '..', 'voice')], { serviceName: 'Guru speech' });
   c.on('message', (m) => { if (m.type === 'text' || m.type === 'error') setTimeout(() => { talking = false; }, 1500); if (m.type === 'error') console.error('speech', m.message); tell(m.type === 'error' ? 'voiceError' : m.type, m); });
@@ -223,7 +224,7 @@ const menu = () => {
     { type: 'separator' },
     ...(micProblem ? [{ label: micProblem, click: () => on.micSettings() }] : []),
     { label: `Wake phrase: ${phrase().say}`, submenu: [...PHRASES.map((p) => ({ label: p.id === 'michael' ? 'Just “Michael”, wakes when anyone says it' : `“${p.say}”`, type: 'radio', checked: phrase().id === p.id, click: () => { s.phrase = p.id; const c = waker; waker = null; c?.kill(); commit(); } })), { type: 'separator' }, ...[['Listening', true, false], ['Listening, extra sensitive', true, true], ['Off', false, false]].map(([label, w, k]) => ({ label, type: 'radio', checked: s.wake === w && (!w || !!s.keen === k), click: () => { s.wake = w; s.keen = k; const c = waker; waker = null; c?.kill(); commit(); } }))] },
-    linked() ? { label: 'Claude', submenu: [{ label: linked() === 'plan' ? 'Using your Claude plan' : 'Using your API key', enabled: false }, { label: 'Change…', click: link }, { type: 'separator' }, ...[['Quick (Haiku)', 'haiku'], ['Smart (Sonnet)', 'sonnet'], ['Deepest, slower (Opus)', 'opus']].map(([label, d]) => ({ label, type: 'radio', checked: s.depth === d, click: () => { s.depth = d; commit(); } })), { type: 'separator' }, { label: 'Disconnect Claude', click: () => { brain.forget(); s.via = null; commit(); } }] } : { label: 'Connect Claude…', click: link },
+    linked() ? { label: 'Claude', submenu: [{ label: linked() === 'plan' ? 'Using your Claude plan' : 'Using your API key', enabled: false }, { label: 'Change…', click: link }, { type: 'separator' }, ...[['Quick (Haiku)', 'haiku'], ['Smart, quick for easy things (Sonnet)', 'sonnet'], ['Deepest, slower (Opus)', 'opus']].map(([label, d]) => ({ label, type: 'radio', checked: s.depth === d, click: () => { s.depth = d; commit(); } })), { type: 'separator' }, { label: 'Disconnect Claude', click: () => { brain.forget(); s.via = null; commit(); } }] } : { label: 'Connect Claude…', click: link },
     { label: 'Files', submenu: [{ label: 'Let Guru use my files', type: 'checkbox', checked: s.files, click: () => { s.files = !s.files; commit(); } }, { type: 'separator' }, ...hands.standard().map((d) => ({ label: path.basename(d), enabled: false })), ...s.extra.map((d) => ({ label: d, submenu: [{ label: 'Stop using this folder', click: () => { s.extra = s.extra.filter((x) => x !== d); commit(); } }] })), { type: 'separator' }, { label: 'Add a folder…', click: addFolder }] },
     { type: 'separator' },
     { label: 'Avatar', submenu: [...[['23, dark', 'mark'], ['23, light', 'light']].map(([label, look]) => ({ label, type: 'radio', checked: !photo && s.look === look, click: () => { s.look = look; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), ...Object.keys(COLORS).map((c) => ({ label: `Bell, ${c.toLowerCase()}`, type: 'radio', checked: !photo && s.look === 'bell' && s.color === c, click: () => { s.look = 'bell'; s.color = c; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), { type: 'separator' }, { label: 'Use my own picture…', type: photo ? 'checkbox' : 'normal', checked: !!photo, click: pickPhoto }] },
@@ -264,7 +265,7 @@ app.whenReady().then(() => {
   tray.on('click', () => summon(true)); tray.on('right-click', () => tray.popUpContextMenu(menu()));
   for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => setTimeout(() => place(true), 300));
   powerMonitor.on('resume', () => { place(true); tick(); tell('rearm'); });
-  setTimeout(updates, 15000); setInterval(updates, 4 * 36e5); setTimeout(() => hands.getApps().catch(() => {}), 4000); setInterval(tick, 1000); setInterval(() => win.isVisible() && !menuOpen && win.setAlwaysOnTop(true, 'screen-saver'), 15000); poll();
+  setTimeout(updates, 15000); setInterval(updates, 4 * 36e5); setTimeout(() => { hands.getApps().catch(() => {}); if (linked() === 'plan' && db.settings.files) hands.index(reach()); ears(); }, 4000); setInterval(tick, 1000); setInterval(() => win.isVisible() && !menuOpen && win.setAlwaysOnTop(true, 'screen-saver'), 15000); poll();
 });
 ipcMain.on('nudge', (_e, type, x, more) => { if (Object.hasOwn(on, type)) on[type](x, more); });
 app.on('will-quit', () => globalShortcut.unregisterAll()); app.on('window-all-closed', () => {});

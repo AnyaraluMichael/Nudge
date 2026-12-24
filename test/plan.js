@@ -15,5 +15,5 @@ const {_electron}=require('playwright-core'),fs=require('fs');const wait=(n)=>ne
  await say('tidy my pictures');await say('okay remind me to eat at 5');console.log('  a reminder is not a yes:',D());await say('tidy my pictures');await say('no leave it');console.log('  after no:',D());await say('tidy my pictures');await p.click('#hMore');await wait(1200);console.log('  clicked yes:',D(),'|',await T('heard'));
  await say('evil');await say('slow');await p.click('#vCancel');await wait(400);console.log('cancelled:',await p.evaluate(()=>document.getElementById('island').dataset.mode));
  fs.writeFileSync(H+'/fake','limit');await say('call mum at 6');await say('what is next');
- const L=fs.readFileSync(H+'/log','utf8').trim().split('\n').map(JSON.parse);console.log('stray key passed on:',L.some(x=>x.key),'| tools:',JSON.stringify(L.at(-1).a[L.at(-1).a.indexOf('--tools')+1]),'| folder:',L.at(-1).cwd);
+ const L=fs.readFileSync(H+'/log','utf8').trim().split('\n').map(JSON.parse);console.log('stray key passed on:',L.some(x=>x.key),'| tools:',JSON.stringify(L.at(-1).a[L.at(-1).a.indexOf('--tools')+1]),'| models:',L.filter(x=>x.model).map(x=>x.model).join());
  await a.evaluate(({app})=>app.exit());process.exit()})().catch(e=>{console.log(e);process.exit(1)});
