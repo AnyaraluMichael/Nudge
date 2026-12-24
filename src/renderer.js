@@ -1,0 +1,224 @@
+import { Settings01Icon, Cancel01Icon, ArrowUp02Icon, Tick02Icon, Delete02Icon, RepeatIcon, Clock01Icon, Mic01Icon, DragDropVerticalIcon } from '@hugeicons/core-free-icons';
+import { parse, parseMany } from './parse.js';
+const ICON = { menu: Settings01Icon, close: Cancel01Icon, add: ArrowUp02Icon, tick: Tick02Icon, del: Delete02Icon, repeat: RepeatIcon, clock: Clock01Icon, mic: Mic01Icon, handle: DragDropVerticalIcon };
+const kebab = (k) => k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
+const icon = (n) => `<svg class="hi" viewBox="0 0 24 24" fill="none" aria-hidden="true">${ICON[n].map(([t, a]) => `<${t} ${Object.entries(a).filter(([k]) => k !== 'key').map(([k, v]) => `${kebab(k)}="${k === 'strokeWidth' ? 1.8 : v}"`).join(' ')}/>`).join('')}</svg>`;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+document.querySelectorAll('[data-i]').forEach((e) => { e.innerHTML = icon(e.dataset.i); });
+const island = $('island'), avatar = $('avatar'), input = $('input'), W = 380;
+let S = { tasks: [], settings: {} }, open = false, editing = null, undoT, gladT, voice = null, heard = null;
+
+/* ---------- wording ---------- */
+const time = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const dayDiff = (t) => { const a = new Date(t), b = new Date(); return Math.round((new Date(a.getFullYear(), a.getMonth(), a.getDate()) - new Date(b.getFullYear(), b.getMonth(), b.getDate())) / 864e5); };
+const day = (t) => { const d = dayDiff(t), x = new Date(t); return d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : d === -1 ? 'Yesterday' : d > 1 && d < 7 ? x.toLocaleDateString('en-GB', { weekday: 'long' }) : x.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); };
+const when = (t) => `${day(t)}, ${time(t)}`;
+const mins = (t) => Math.max(1, Math.ceil((t - Date.now()) / 6e4));
+const soon = (t) => { const d = t - Date.now(); return d < 36e5 ? `in ${mins(t)} min` : dayDiff(t) === 0 ? time(t) : dayDiff(t) === 1 ? 'Tomorrow' : new Date(t).toLocaleDateString('en-GB', dayDiff(t) < 7 ? { weekday: 'short' } : { day: 'numeric', month: 'short' }); };
+const DN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const rep = (r) => { if (!r) return ''; if (r.days) { const k = r.days.join(''); return k === '12345' ? 'Every weekday' : k === '06' ? 'Every weekend' : 'Every ' + r.days.map((d) => DN[d]).join(', '); } return r.n === 1 ? `Every ${r.unit}` : `Every ${r.n} ${r.unit}s`; };
+const at = (t) => t.snooze || t.due;
+const ago = (t) => { const m = Math.floor((Date.now() - t) / 6e4); return m < 2 ? 'Now' : m < 60 ? `Due ${m} min ago` : dayDiff(t) === 0 ? `Was due ${time(t)}` : `Missed ${when(t).replace("Yesterday", "yesterday")}`; };
+
+/* ---------- render ---------- */
+const ringing = () => S.tasks.filter((t) => t.ringing);
+const mode = () => (voice ? 'voice' : heard ? 'heard' : open ? 'panel' : ringing().length ? 'alert' : 'pill');
+
+const byTime = (a, b) => (at(a) || Infinity) - (at(b) || Infinity) || a.touched - b.touched;
+const ordered = () => (S.settings.sort === 'mine' ? [...S.tasks] : [...S.tasks].sort(byTime));
+function drawPill() {
+  const timed = S.tasks.filter(at).sort((a, b) => at(a) - at(b)), loose = S.tasks.filter((t) => !at(t));
+  const t = timed[0] && at(timed[0]) - Date.now() < 36e5 ? timed[0] : loose[0] || timed[0];
+  $('pillText').textContent = t ? t.title : 'Nothing to remember';
+  $('pillTime').textContent = t && at(t) ? soon(at(t)) : '';
+  $('pillMore').textContent = S.tasks.length > 1 ? `+${S.tasks.length - 1}` : '';
+}
+let listKey = '', sorting = false;
+function drawPanel() {
+  const n = S.tasks.length;
+  $('heading').textContent = n === 0 ? 'All clear' : n === 1 ? '1 thing to remember' : `${n} things to remember`;
+  const items = ordered(), mine = S.settings.sort === 'mine';
+  if (sorting) return;
+  $('sort').classList.toggle('on', n > 1); $('sort').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.sort === 'mine') === mine)));
+  const html = items.map((t) => `<li data-id="${t.id}" class="${t.ringing ? 'late' : ''}"><button class="check" aria-label="Mark ${esc(t.title)} done">${icon('tick')}</button><button class="txt" title="Edit"><strong>${esc(t.title)}</strong><span>${t.repeat ? icon('repeat') : ''}${t.ringing && t.due ? ago(t.ringAt || t.due) : at(t) ? when(at(t)) + (t.snooze ? ' (snoozed)' : '') : 'Until you tick it off'}${t.repeat ? ' · ' + rep(t.repeat) : ''}</span></button><button class="icon del" aria-label="Delete ${esc(t.title)}">${icon('del')}</button>${mine && n > 1 ? `<span class="handle" title="Drag to reorder">${icon('handle')}</span>` : ''}</li>`).join('')
+    || `<li class="empty">Press ${esc(S.settings.key || 'the mic')} and say it: “Remind me to submit my assignment by 12.” No time? It stays here until you tick it off.</li>`;
+  if (html !== listKey) { const y = $('list').scrollTop; $('list').innerHTML = listKey = html; $('list').scrollTop = y; }
+}
+let hintKey = '';
+function drawHint() {
+  const v = input.value.trim(); $('add').disabled = !v; $('form').classList.toggle('typing', !!v);
+  let html;
+  if (v) { const p = parse(v); html = icon('clock') + (p.due ? `<b>${when(p.due)}</b>${p.repeat ? rep(p.repeat) : ''}` : '<span>No time. Stays until you tick it off</span>'); if (!p.due) html = html + ''; }
+  else html = ['in 10 minutes', 'in 1 hour', 'tonight', 'tomorrow'].map((c) => `<button type="button" class="chip" data-c="${c}">${{ 'in 10 minutes': '10 min', 'in 1 hour': '1 hour', tonight: 'Tonight', tomorrow: 'Tomorrow' }[c]}</button>`).join('');
+  if (html !== hintKey) $('hint').innerHTML = hintKey = html;
+}
+function drawAlert() {
+  const r = ringing().sort((a, b) => a.ringAt - b.ringAt), t = r[0]; if (!t) return;
+  const rest = ordered().filter((x) => x !== t); if (S.settings.sort !== 'mine') rest.sort((a, b) => b.ringing - a.ringing);
+  $('agenda').hidden = !rest.length; const cap = rest.length > 5 ? 4 : 5;
+  $('aList').innerHTML = rest.slice(0, cap).map((x) => `<li class="${x.ringing ? 'now' : ''}"><span>${x.ringing ? 'Due now' : at(x) ? (dayDiff(at(x)) === 0 ? time(at(x)) : soon(at(x))) : 'Any time'}</span><b>${esc(x.title)}</b></li>`).join('');
+  $('aAll').textContent = rest.length > cap ? `See ${rest.length - cap} more` : '';
+  $('alert').dataset.id = t.id;
+  $('aWhen').textContent = t.due ? ago(t.ringAt) : 'Still on your list';
+  $('aMore').textContent = r.length > 1 ? `${r.length} due` : '';
+  $('aTitle').textContent = t.title;
+}
+let last = '';
+function layout(instant) {
+  const m = mode(); let w, h, r, av;
+  if (m === 'pill') { w = Math.ceil($('pill').offsetWidth); h = 44; r = 22; av = [(W - w) / 2 + 9, 7, 30 / 64]; }
+  else if (m === 'panel') { w = W; h = Math.ceil($('panel').offsetHeight); r = 30; av = [18, 15, 38 / 64]; }
+  else if (m === 'voice') { w = 320; h = 68; r = 34; av = [(W - w) / 2 + 14, 12, 44 / 64]; }
+  else if (m === 'heard') { w = W; h = Math.ceil($('heard').offsetHeight); r = 32; av = [18, 17, 38 / 64]; }
+  else { w = W; h = Math.ceil($('alert').offsetHeight); r = 32; av = [20, 20, 1]; }
+  const key = [m, w, h].join(); if (key === last) return;
+  last = key;
+  if (instant) { island.classList.add('instant'); requestAnimationFrame(() => requestAnimationFrame(() => island.classList.remove('instant'))); }
+  island.dataset.mode = m;
+  const x = (W - w) / 2; island.style.clipPath = `inset(0 ${x}px ${520 - h}px ${x}px round ${r}px)`;
+  avatar.style.transform = `translate(${av[0]}px,${av[1]}px) scale(${av[2]})`;
+  nudge.send('size', { w, h, mode: m, instant });
+}
+function draw(instant) {
+  drawPill(); drawPanel(); drawHint(); drawAlert(); layout(instant);
+  avatar.classList.toggle('sleep', !S.tasks.length && mode() === 'pill');
+  const s = S.settings, root = document.documentElement.style;
+  if (s.color) { root.setProperty('--skin', s.color[0]); root.setProperty('--face', s.color[1]); }
+  avatar.classList.toggle('has-photo', !!S.photo); $('photo').hidden = !S.photo; if (S.photo && $('photo').src !== S.photo) $('photo').src = S.photo;
+}
+function setOpen(v, instant) {
+  if (v === open) return; open = v;
+  if (!v) { input.value = ''; editing = null; input.blur(); } draw(instant);
+  if (v) input.focus({ preventScroll: true });
+}
+function glad() { avatar.classList.remove('ringing'); avatar.classList.add('glad-now'); clearTimeout(gladT); gladT = setTimeout(() => avatar.classList.remove('glad-now'), 1400); }
+function showUndo(text) { $('undo').firstElementChild.textContent = text; $('undo').classList.add('on'); clearTimeout(undoT); undoT = setTimeout(() => { $('undo').classList.remove('on'); layout(); }, 6000); }
+
+/* ---------- sound: two soft bell notes ---------- */
+let ac;
+function chime() {
+  if (S.settings.mute) return; ac = ac || new AudioContext();
+  [[880, 0], [1318.5, .16], [880, .7], [1318.5, .86]].forEach(([f, d]) => [[1, .22], [2.76, .05]].forEach(([k, g]) => {
+    const o = ac.createOscillator(), v = ac.createGain(), t = ac.currentTime + d + .03; o.frequency.value = f * k;
+    v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(g, t + .008); v.gain.exponentialRampToValueAtTime(.0001, t + (k > 1 ? .35 : 1.1));
+    o.connect(v).connect(ac.destination); o.start(t); o.stop(t + 1.2);
+  }));
+}
+function pop() { if (S.settings.mute) return; ac = ac || new AudioContext(); const o = ac.createOscillator(), v = ac.createGain(), t = ac.currentTime + .02; o.frequency.setValueAtTime(660, t); o.frequency.setValueAtTime(988, t + .07); v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(.12, t + .01); v.gain.exponentialRampToValueAtTime(.0001, t + .3); o.connect(v).connect(ac.destination); o.start(t); o.stop(t + .35); }
+function ring() { avatar.classList.remove('ringing', 'glad-now'); void avatar.offsetWidth; avatar.classList.add('ringing'); chime(); }
+
+/* ---------- input ---------- */
+$('form').onsubmit = (e) => {
+  e.preventDefault(); const text = input.value.trim(); if (!text) return;
+  nudge.send('add', { ...parse(text), text, id: editing }); input.value = ''; editing = null; glad(); drawHint();
+};
+input.oninput = drawHint;
+$('hint').onmousedown = (e) => { const c = e.target.closest('.chip'); if (!c) return; e.preventDefault(); input.value = ' ' + c.dataset.c; input.focus(); input.setSelectionRange(0, 0); drawHint(); };
+$('list').onclick = (e) => {
+  const li = e.target.closest('li[data-id]'); if (!li) return; const t = S.tasks.find((x) => x.id === li.dataset.id); if (!t) return;
+  if (e.target.closest('.check')) { glad(); showUndo(`Done: ${t.title}`); nudge.send('done', t.id); }
+  else if (e.target.closest('.del')) { showUndo(`Deleted: ${t.title}`); nudge.send('delete', t.id); }
+  else if (e.target.closest('.txt')) { editing = t.id; input.value = t.text; input.focus(); input.select(); drawHint(); }
+};
+$('undoBtn').onclick = () => { $('undo').classList.remove('on'); nudge.send('undo'); };
+$('sort').onclick = (e) => { const b = e.target.closest('button'); if (b) nudge.send('sort', b.dataset.sort); };
+$('aAll').onclick = () => setOpen(true);
+$('menu').onclick = () => nudge.send('menu');
+$('close').onclick = () => setOpen(false);
+$('done').onclick = () => { glad(); nudge.send('done', $('alert').dataset.id); };
+document.querySelectorAll('[data-snooze]').forEach((b) => { b.onclick = () => nudge.send('snooze', { id: $('alert').dataset.id, by: b.dataset.snooze }); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && voice) return stopVoice(true); if (e.key === 'Escape' && heard) return closeHeard(); if (e.key === 'Escape' && open) { if (input.value) { input.value = ''; editing = null; drawHint(); } else setOpen(false, true); } });
+addEventListener('contextmenu', (e) => { e.preventDefault(); nudge.send('menu'); });
+
+/* ---------- drag rows into your own order ---------- */
+$('list').addEventListener('pointerdown', (e) => {
+  const h = e.target.closest('.handle'); if (!h || e.button) return; e.preventDefault();
+  const list = $('list'), li = h.closest('li'), rows = [...list.children], from = rows.indexOf(li), H = li.offsetHeight, y0 = e.clientY, s0 = list.scrollTop; let to = from;
+  sorting = true; list.classList.add('sorting'); li.classList.add('lift'); h.setPointerCapture(e.pointerId);
+  const move = (v) => {
+    const r = list.getBoundingClientRect(); if (v.clientY > r.bottom - 24) list.scrollTop += 6; else if (v.clientY < r.top + 24) list.scrollTop -= 6;
+    const dy = Math.max(-from * H, Math.min((rows.length - 1 - from) * H, v.clientY - y0 + list.scrollTop - s0)); li.style.transform = `translateY(${dy}px)`;
+    to = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / H)));
+    rows.forEach((x, i) => { if (x !== li) x.style.transform = i > from && i <= to ? `translateY(${-H}px)` : i < from && i >= to ? `translateY(${H}px)` : ''; });
+  };
+  const end = () => {
+    h.removeEventListener('pointermove', move); sorting = false; list.classList.remove('sorting');
+    const ids = rows.map((x) => x.dataset.id); ids.splice(to, 0, ids.splice(from, 1)[0]); listKey = ''; S.tasks.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); draw(); nudge.send('order', ids);
+  };
+  h.addEventListener('pointermove', move); h.addEventListener('lostpointercapture', end, { once: true });
+});
+
+/* ---------- talk to it ---------- */
+const BARS = 22; $('bars').innerHTML = '<i></i>'.repeat(BARS); const bars = [...$('bars').children];
+let levels = new Array(BARS).fill(0), heardT;
+async function startVoice() {
+  if (voice) return voice.stage === 'listen' ? stopVoice() : null;
+  clearTimeout(heardT); heard = null; const v = voice = { stage: 'listen', spoken: 0, t0: Date.now() };
+  $('vText').textContent = 'Listening'; $('voice').classList.remove('thinking'); levels.fill(0); bars.forEach((b) => { b.style.transform = ''; });
+  avatar.classList.remove('ringing', 'glad-now', 'sleep'); avatar.classList.add('hearing'); nudge.send('voice', 'start'); draw();
+  try {
+    v.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
+    if (voice !== v) return v.stream.getTracks().forEach((t) => t.stop());
+    v.ctx = new AudioContext({ sampleRate: 16000 }); await v.ctx.audioWorklet.addModule('mic-worklet.js');
+    const node = new AudioWorkletNode(v.ctx, 'mic', { numberOfOutputs: 0 }); v.ctx.createMediaStreamSource(v.stream).connect(node); v.t0 = Date.now();
+    node.port.onmessage = ({ data }) => {
+      if (voice !== v || v.stage !== 'listen') return; nudge.send('audio', data);
+      let e = 0; for (const x of data) e += x * x; levels.push(Math.min(1, Math.sqrt(e / data.length) * 5)); levels.shift();
+      bars.forEach((b, i) => { b.style.transform = `scaleY(${.14 + .86 * levels[i]})`; });
+      if (Date.now() - v.t0 > 9e4) stopVoice();
+    };
+  } catch (e) { if (voice === v) fail(e.name === 'NotFoundError' ? 'No microphone found. Plug one in and try again.' : 'Windows is blocking the microphone. Allow it for desktop apps in Settings.', e.name === 'NotAllowedError' || e.name === 'NotReadableError'); }
+}
+function release(v) { v?.stream?.getTracks().forEach((t) => t.stop()); if (v?.ctx && v.ctx.state !== 'closed') v.ctx.close(); avatar.classList.remove('hearing'); }
+function stopVoice(cancel) {
+  const v = voice; if (!v) return; release(v);
+  if (cancel) { voice = null; nudge.send('voice', 'cancel'); return draw(); }
+  if (v.stage !== 'listen') return; v.stage = 'think'; $('vText').textContent = 'Writing it down'; $('voice').classList.add('thinking'); bars.forEach((b, i) => { b.style.transform = ''; b.style.animationDelay = `${i * 40}ms`; }); nudge.send('voice', 'stop');
+}
+function onLevel({ spoken, quiet }) { // finishes by itself after a pause
+  if (!voice || voice.stage !== 'listen') return; if (spoken > .2) $('vText').textContent = quiet > 1.2 ? 'Anything else?' : 'Listening';
+  if ((spoken > .3 && quiet > 2.4) || (spoken < .2 && quiet > 8)) stopVoice();
+}
+function showHeard(head, items, undoable, settings) {
+  release(voice); voice = null; heard = { settings, t0: Date.now() };
+  $('hHead').textContent = head; $('hList').innerHTML = items; $('hUndo').hidden = !undoable; $('hMore').lastElementChild.textContent = settings ? 'Open microphone settings' : undoable ? 'Add another' : 'Try again'; $('hMore').firstElementChild.style.display = settings ? 'none' : '';
+  draw(); clearTimeout(heardT); heardT = setTimeout(closeHeard, 7000);
+}
+function closeHeard() { if (!heard) return; if ($('heard').matches(':hover') && Date.now() - heard.t0 < 20000) { heardT = setTimeout(closeHeard, 2000); return; } heard = null; nudge.send('voice', 'idle'); draw(); }
+const fail = (msg, settings) => { nudge.send('voice', 'cancel'); showHeard(settings || msg.startsWith('No') ? 'Can’t hear you' : 'Didn’t catch that', `<li class="plain">${esc(msg)}</li>`, false, settings); };
+function onText(text) {
+  if (!voice) return; const list = parseMany(text);
+  if (!list.length) return fail('Say it again, a little closer to the microphone.');
+  nudge.send('addMany', list); 
+  showHeard(list.length === 1 ? 'Got it' : `Got it, ${list.length} reminders`, list.map((p) => `<li><b>${esc(p.title)}</b><span class="${p.due ? '' : 'plain'}">${p.due ? when(p.due) + (p.repeat ? ' · ' + rep(p.repeat) : '') : 'No time, stays until you tick it off'}</span></li>`).join(''), true); glad(); pop();
+}
+$('pillMic').onclick = $('mic').onclick = startVoice; $('vStop').onclick = () => stopVoice(); $('vCancel').onclick = () => stopVoice(true);
+$('hUndo').onclick = () => { nudge.send('undo'); heard = null; nudge.send('voice', 'idle'); draw(); };
+$('hMore').onclick = () => { if (heard?.settings) { nudge.send('micSettings'); heard = null; nudge.send('voice', 'idle'); draw(); } else startVoice(); };
+
+/* ---------- drag anywhere that isn't a control ---------- */
+let d = null;
+island.addEventListener('pointerdown', (e) => {
+  if (e.button || e.target.closest('button,input,ul,#agenda')) return;
+  d = { x: e.screenX, y: e.screenY, on: false, pill: mode() === 'pill' }; island.setPointerCapture(e.pointerId);
+});
+island.addEventListener('pointermove', (e) => { if (d && !d.on && Math.hypot(e.screenX - d.x, e.screenY - d.y) > 5) { d.on = true; island.classList.add('dragging'); nudge.send('drag', true); } });
+const drop = (e) => { if (!d) return; const was = d; d = null; island.classList.remove('dragging'); if (was.on) nudge.send('drag', false); else if (was.pill && e.type === 'pointerup') setOpen(true); };
+island.addEventListener('pointerup', drop); island.addEventListener('pointercancel', drop); island.addEventListener('lostpointercapture', drop);
+$('pill').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(true, true); } };
+
+nudge.on((type, x) => {
+  if (type === 'state') { S = x; draw(); }
+  else if (type === 'ring') { S = x; clearTimeout(heardT); heard = null; if (open && !input.value.trim()) setOpen(false); draw(); ring(); }
+  else if (type === 'quiet') avatar.classList.remove('ringing');
+  else if (type === 'open') setOpen(x.v ?? !open, true);
+  else if (type === 'talk') startVoice();
+  else if (type === 'level') onLevel(x);
+  else if (type === 'text') onText(x.text);
+  else if (type === 'voiceError') { if (voice) fail('The speech engine stopped. Try once more.'); }
+  else if (type === 'blur') { if (open && !input.value.trim()) setOpen(false); }
+  else if (type === 'look') $('look').style.transform = `translate(${x[0]}px,${x[1]}px)`;
+});
+setInterval(() => draw(), 10000);
+document.fonts.ready.then(() => { draw(true); nudge.send('ready'); });

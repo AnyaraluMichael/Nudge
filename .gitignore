@@ -1,0 +1,12 @@
+node_modules/
+dist/
+voice/
+shots/
+app/main.js
+app/renderer.js
+app/ears.js
+*.exe
+*.zip
+sheet.png
+a.png
+Nudge preview.png

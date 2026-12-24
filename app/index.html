@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Nudge</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
+<link rel="stylesheet" href="style.css"></head><body>
+<main id="shadow"><div id="island" data-mode="pill">
+  <div id="pill" class="layer" role="button" tabindex="0" aria-label="Open your reminders"><span id="pillText"></span><span id="pillTime"></span><span id="pillMore"></span><button id="pillMic" class="talk" aria-label="Speak a reminder" data-i="mic"></button></div>
+  <section id="panel" class="layer" aria-label="Reminders">
+    <header class="grab"><h1 id="heading"></h1><button class="icon" id="menu" aria-label="Settings" data-i="menu"></button><button class="icon" id="close" aria-label="Close" data-i="close"></button></header>
+    <form id="form"><input id="input" autocomplete="off" spellcheck="false" maxlength="300" placeholder="Call mum tomorrow at 5pm" aria-label="What should I remind you about?"><button id="add" type="submit" aria-label="Add reminder" data-i="add"></button><button id="mic" class="talk" type="button" aria-label="Speak a reminder" data-i="mic"></button></form>
+    <div id="hint" aria-live="polite"></div>
+    <div id="sort" role="group" aria-label="Order"><button data-sort="time">By time</button><button data-sort="mine">My order</button></div>
+    <ul id="list"></ul>
+    <footer id="undo"><span></span><button id="undoBtn">Undo</button></footer>
+  </section>
+  <section id="alert" class="layer grab" role="alertdialog" aria-labelledby="aTitle">
+    <div id="aHead"><span id="aWhen"></span><span id="aMore"></span></div>
+    <h2 id="aTitle"></h2>
+    <div id="aBtns"><button class="btn main" id="done"><i data-i="tick"></i>Done</button><button class="btn" data-snooze="10" aria-label="Snooze 10 minutes" title="Snooze">+10 min</button><button class="btn" data-snooze="60" aria-label="Snooze 1 hour" title="Snooze">+1 hour</button><button class="btn" data-snooze="tomorrow" aria-label="Snooze until 9 tomorrow" title="Snooze until 9:00 AM">Tomorrow</button></div>
+    <div id="agenda"><h3>Everything else</h3><ol id="aList"></ol><button id="aAll"></button></div>
+  </section>
+  <section id="voice" class="layer grab" aria-live="polite"><div><strong id="vText">Listening</strong><div id="bars" aria-hidden="true"></div></div><button class="icon" id="vCancel" aria-label="Cancel" data-i="close"></button><button id="vStop" aria-label="Finish" data-i="tick"></button></section>
+  <section id="heard" class="layer grab" aria-live="polite"><strong id="hHead"></strong><ul id="hList"></ul><div id="hBtns"><button class="btn" id="hUndo">Undo</button><button class="btn main" id="hMore"><i data-i="mic"></i><span></span></button></div></section>
+  <div id="avatar" aria-hidden="true"><div id="ring"><img id="photo" alt="" hidden>
+    <svg id="bell" viewBox="0 0 64 64"><g id="clap"><circle cx="32" cy="54" r="6"/></g>
+      <circle cx="32" cy="8" r="4.5" class="skin"/>
+      <path class="skin" d="M32 8C18.5 8 12 18 12 30v9c0 4.500-6 6-6 11 0 2.600 1.700 4 4 4h44c2.300 0 4-1.400 4-4 0-5-6-6.500-6-11v-9C52 18 45.500 8 32 8Z"/>
+      <g id="look"><g class="eyes open"><ellipse cx="24.500" cy="31" rx="3.600" ry="4.800"/><ellipse cx="39.500" cy="31" rx="3.600" ry="4.800"/></g>
+      <g class="eyes shut"><path d="M20.500 32q4 3.500 8 0M35.500 32q4 3.500 8 0"/></g><g class="eyes glad"><path d="M20.500 33q4-5 8 0M35.500 33q4-5 8 0"/></g>
+      <path class="mouth smile" d="M28.500 40.500q3.500 3 7 0"/><ellipse class="mouth oh" cx="32" cy="42.500" rx="3.600" ry="4.200"/></g></svg></div></div>
+</div></main><script src="renderer.js"></script></body></html>

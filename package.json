@@ -1,0 +1,61 @@
+{
+ "name": "nudge",
+ "version": "1.1.0",
+ "description": "A reminder that sits on top of your screen until you deal with it",
+ "main": "app/main.js",
+ "scripts": {
+  "build": "esbuild src/renderer.js --bundle --minify --outfile=app/renderer.js && esbuild src/main.js --bundle --platform=node --external:electron --outfile=app/main.js && esbuild src/ears.js --bundle --platform=node --external:sherpa-onnx-node --outfile=app/ears.js",
+  "start": "npm run build && electron .",
+  "dist": "npm run build && electron-builder --win nsis --x64"
+ },
+ "keywords": [],
+ "author": "Michael",
+ "license": "ISC",
+ "devDependencies": {
+  "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
+  "@hugeicons/core-free-icons": "^4.5.1",
+  "chrono-node": "^2.10.3",
+  "electron": "^45.8.2",
+  "electron-builder": "^26.18.0",
+  "esbuild": "^0.28.2",
+  "playwright-core": "^1.66.1"
+ },
+ "productName": "Nudge",
+ "private": true,
+ "build": {
+  "appId": "com.michael.nudge",
+  "files": [
+   "app/**",
+   "package.json"
+  ],
+  "electronLanguages": [
+   "en-US"
+  ],
+  "compression": "maximum",
+  "win": {
+   "icon": "build/icon.png",
+   "target": "nsis"
+  },
+  "nsis": {
+   "oneClick": true,
+   "perMachine": false,
+   "artifactName": "Nudge Setup.exe",
+   "createDesktopShortcut": true,
+   "runAfterFinish": true
+  },
+  "publish": null,
+  "asarUnpack": [
+   "node_modules/sherpa-onnx*/**",
+   "app/ears.js"
+  ],
+  "extraResources": [
+   {
+    "from": "voice",
+    "to": "voice"
+   }
+  ]
+ },
+ "dependencies": {
+  "sherpa-onnx-node": "2.0.4"
+ }
+}

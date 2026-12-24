@@ -1,0 +1,33 @@
+name: Build Nudge
+on: { push: { branches: [main] }, workflow_dispatch: {} }
+permissions: { contents: write }
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Fetch the offline speech model
+        run: |
+          B=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
+          mkdir -p voice && curl -fsSL $B/sherpa-onnx-whisper-base.en.tar.bz2 | tar xj
+          cp sherpa-onnx-whisper-base.en/base.en-{encoder,decoder}.int8.onnx sherpa-onnx-whisper-base.en/base.en-tokens.txt voice/
+          curl -fsSL $B/silero_vad.onnx -o voice/silero_vad.onnx && rm -rf sherpa-onnx-whisper-base.en
+      - run: npm ci && node node_modules/electron/install.js
+      - run: node test/speech.js && npm run dist
+      - name: Install it and speak to it, like a person would
+        run: |
+          cp "dist/Nudge Setup.exe" setup.exe && powershell -c "Start-Process ./setup.exe -ArgumentList '/S' -Wait"
+          sleep 8; taskkill //F //IM Nudge.exe || true; sleep 2
+          node test/windows.js "$(cygpath -m "$LOCALAPPDATA")/Programs/nudge/Nudge.exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: shots/*.png, if-no-files-found: ignore }
+      - name: Publish the installer
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=v$(node -p "require('./package.json').version")
+          gh release delete "$V" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$V" "dist/Nudge Setup.exe" --target "$GITHUB_SHA" --title "Nudge $V" --notes "Download Nudge Setup.exe and open it."

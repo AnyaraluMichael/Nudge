@@ -1,0 +1,192 @@
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, globalShortcut, dialog, powerMonitor, utilityProcess, shell, session } = require('electron');
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const { nextOccurrence } = require('./parse');
+const WIN_W = 440, WIN_H = 560, TOP = 12, MIN = 6e4;
+const KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Control+Alt+R', 'F9'], LIST_KEY = 'Control+Alt+N', pretty = (k) => k.replace('Control', 'Ctrl').replace(/\+/g, ' + ');
+const COLORS = { Marigold: ['#ffc145', '#2b1a00'], Coral: ['#ff8a70', '#330c02'], Mint: ['#6fe0b0', '#00281a'], Sky: ['#7cc4ff', '#001f38'], Lilac: ['#c3a6ff', '#1c0a40'] };
+if (!app.requestSingleInstanceLock()) app.quit();
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.setAppUserModelId('com.michael.nudge');
+
+let win, tray, file, photoFile, photo = '', undo = null, menuOpen = false, quitting = false;
+let db = { tasks: [], settings: { mute: false, color: 'Marigold', nag: 120, pos: null, startup: null, sort: 'time', key: KEYS[0] } };
+let size = { w: 200, h: 44, mode: 'pill' }, cur = null, home = null;
+
+/* ---------- storage ---------- */
+function load() {
+  file = path.join(app.getPath('userData'), 'reminders.json'); photoFile = path.join(app.getPath('userData'), 'avatar.png');
+  for (const f of [file, file + '.bak']) { try { const x = JSON.parse(fs.readFileSync(f, 'utf8')); db = { tasks: x.tasks, settings: { ...db.settings, ...x.settings } }; break; } catch {} }
+  try { photo = 'data:image/png;base64,' + fs.readFileSync(photoFile).toString('base64'); } catch {}
+}
+function save() {
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); if (fs.existsSync(file)) fs.copyFileSync(file, file + '.bak'); fs.writeFileSync(file + '.tmp', JSON.stringify(db, null, 1)); fs.renameSync(file + '.tmp', file); } catch (e) { console.error(e); }
+}
+const state = () => ({ tasks: db.tasks, settings: { ...db.settings, color: COLORS[db.settings.color] || COLORS.Marigold, key: keyOk ? pretty(db.settings.key) : '' }, photo });
+const tell = (type, x) => win && !win.isDestroyed() && win.webContents.send('nudge', type, x);
+const commit = () => { save(); tell('state', state()); trayTip(); };
+
+/* ---------- reminders ---------- */
+let talking = false, keyOk = false;
+function tick() {
+  if (talking) return; // never ring over your own voice
+  const now = Date.now(); let fresh = false, again = false;
+  for (const t of db.tasks) {
+    if (t.ringing) { if (now - t.lastRing >= 5 * MIN) { t.lastRing = now; again = true; } continue; }
+    const at = t.snooze || t.due || (db.settings.nag ? Math.max(t.touched + db.settings.nag * MIN, 0) : null);
+    if (at && at <= now) { Object.assign(t, { ringing: true, ringAt: at, lastRing: now }); fresh = true; }
+  }
+  if (fresh || again) { save(); show(); tell('ring', state()); trayTip(); }
+}
+function finish(id) {
+  const t = db.tasks.find((x) => x.id === id); if (!t) return; undo = JSON.stringify(db.tasks);
+  if (t.repeat) Object.assign(t, { due: nextOccurrence(t.due, t.repeat), snooze: null, ringing: false });
+  else db.tasks = db.tasks.filter((x) => x !== t);
+  commit();
+}
+const on = {
+  ready() { place(true); win.showInactive(); top(); tell('state', state()); tick(); if (db.tasks.some((t) => t.ringing)) tell('ring', state()); },
+  size(s) { size = s; place(s.instant); },
+  add({ title, due, repeat, text, id }) {
+    const old = db.tasks.find((x) => x.id === id), now = Date.now();
+    const t = { id: id || crypto.randomUUID(), title, text, due, repeat, snooze: null, ringing: false, touched: now };
+    if (old) db.tasks[db.tasks.indexOf(old)] = t; else db.tasks.push(t); commit();
+  },
+  addMany(list) {
+    undo = JSON.stringify(db.tasks); const now = Date.now();
+    for (const { title, due, repeat, text } of list) db.tasks.push({ id: crypto.randomUUID(), title, text, due, repeat, snooze: null, ringing: false, touched: now }); commit();
+  },
+  order(ids) { db.tasks.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); commit(); },
+  sort(v) { if (v === 'mine' && db.settings.sort !== 'mine') { const at = (t) => t.snooze || t.due || Infinity; if (!db.settings.arranged) { db.tasks.sort((a, b) => at(a) - at(b) || 0); db.settings.arranged = true; } } db.settings.sort = v; commit(); },
+  voice(v) { if (v === 'start') { talking = true; ears().postMessage({ type: 'start' }); } else { if (v !== 'stop') talking = false; child?.postMessage({ type: v }); } },
+  audio(samples) { child?.postMessage({ type: 'audio', samples }); },
+  micSettings() { shell.openExternal('ms-settings:privacy-microphone'); },
+  done: finish,
+  delete(id) { undo = JSON.stringify(db.tasks); db.tasks = db.tasks.filter((x) => x.id !== id); commit(); },
+  undo() { if (undo) { db.tasks = JSON.parse(undo); undo = null; commit(); } },
+  snooze({ id, by }) {
+    const t = db.tasks.find((x) => x.id === id); if (!t) return; let s = Date.now() + by * MIN;
+    if (by === 'tomorrow') { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); s = d.getTime(); }
+    Object.assign(t, { ringing: false, snooze: s, touched: Date.now() }); commit(); tell('quiet');
+  },
+  menu() { menuOpen = true; menu().popup({ window: win, callback: () => { menuOpen = false; } }); },
+  drag(v) { v ? dragStart() : dragEnd(); },
+};
+
+/* ---------- speech engine: starts when you talk, leaves memory after 10 quiet minutes ---------- */
+let child = null, restT;
+function ears() {
+  clearTimeout(restT); restT = setTimeout(() => { const c = child; child = null; c?.kill(); }, 10 * MIN);
+  if (child) return child;
+  const c = child = utilityProcess.fork(path.join(__dirname, 'ears.js'), [app.isPackaged ? path.join(process.resourcesPath, 'voice') : path.join(__dirname, '..', 'voice')], { serviceName: 'Nudge speech' });
+  c.on('message', (m) => { if (m.type === 'text' || m.type === 'error') setTimeout(() => { talking = false; }, 1500); if (m.type === 'error') console.error('speech', m.message); tell(m.type === 'error' ? 'voiceError' : m.type, m); });
+  c.on('exit', () => { if (child === c) { child = null; talking = false; tell('voiceError'); } });
+  return c;
+}
+
+/* ---------- where the island sits ---------- */
+const spot = (w) => { const a = (cur ? area(cur) : screen.getPrimaryDisplay().workArea); home = { x: a.x + a.width * w, y: a.y + 6 }; db.settings.pos = home; save(); show(); place(); };
+const area = (p) => screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea;
+const clamp = (v, a, b) => Math.max(a, Math.min(Math.max(a, b), v));
+const fit = (p) => { const a = area(p); return { x: clamp(p.x, a.x + size.w / 2 + 6, a.x + a.width - size.w / 2 - 6), y: clamp(p.y, a.y + 6, a.y + a.height - size.h - 6) }; };
+function put(p) { cur = p; win.setBounds({ x: Math.round(p.x - WIN_W / 2), y: Math.round(p.y - TOP), width: WIN_W, height: WIN_H }); }
+let anim, vel = { x: 0, y: 0 };
+function glide(to) { // critically damped spring; retargets from wherever it is
+  clearInterval(anim); let last = performance.now(); const k = 300, c = 2 * Math.sqrt(k);
+  anim = setInterval(() => {
+    const now = performance.now(), dt = Math.min(.032, (now - last) / 1000); last = now; const p = { ...cur }; let still = true;
+    for (const a of ['x', 'y']) { vel[a] += (-k * (p[a] - to[a]) - c * vel[a]) * dt; p[a] += vel[a] * dt; if (Math.abs(p[a] - to[a]) > .4 || Math.abs(vel[a]) > 6) still = false; }
+    if (still) { clearInterval(anim); vel = { x: 0, y: 0 }; put(to); } else put(p);
+  }, 8);
+}
+function place(instant) {
+  if (!win || dragging) return;
+  if (!home) { const s = db.settings.pos, a = screen.getPrimaryDisplay().workArea; home = s || { x: a.x + a.width / 2, y: a.y + 6 }; }
+  const to = fit(home);
+  if (instant || !cur) { clearInterval(anim); vel = { x: 0, y: 0 }; put(to); } else if (Math.hypot(to.x - cur.x, to.y - cur.y) > .5 || vel.x || vel.y) glide(to);
+}
+let dragging = null;
+function dragStart() {
+  clearInterval(anim); vel = { x: 0, y: 0 }; const c = screen.getCursorScreenPoint(), o = { x: cur.x - c.x, y: cur.y - c.y };
+  dragging = setInterval(() => { const m = screen.getCursorScreenPoint(); put(fit({ x: m.x + o.x, y: m.y + o.y })); }, 8);
+}
+function dragEnd() {
+  if (!dragging) return; clearInterval(dragging); dragging = null; home = { ...cur };
+  const a = area(cur), l = cur.x - size.w / 2 - a.x, r = a.x + a.width - cur.x - size.w / 2;
+  if (cur.y - a.y < 42) { // magnetic top edge: left corner, centre, right corner
+    if (Math.abs(cur.x - a.x - a.width / 2) < 48) home = { x: a.x + a.width / 2, y: a.y + 6 }; else if (r < 48) home = { x: a.x + a.width, y: a.y + 6 }; else if (l < 48) home = { x: a.x, y: a.y + 6 };
+  }
+  db.settings.pos = home; save(); place();
+}
+
+/* ---------- clicks pass through everything except the island itself ---------- */
+let through = null, look = '', pollT;
+function poll() {
+  let wait = 160;
+  if (win && !win.isDestroyed() && win.isVisible() && cur) {
+    const m = screen.getCursorScreenPoint(), dx = m.x - cur.x, dy = m.y - cur.y;
+    const inside = !!dragging || (Math.abs(dx) <= size.w / 2 + 1 && dy >= -1 && dy <= size.h + 1);
+    if (inside !== !through || through === null) { through = !inside; win.setIgnoreMouseEvents(through); }
+    const dist = Math.hypot(dx, dy); if (dist < 420) wait = 30;
+    const l = dist < 420 ? [clamp(dx / 60, -3, 3).toFixed(1), clamp(dy / 60, -2, 3).toFixed(1)] : [0, 0];
+    if (l.join() !== look) { look = l.join(); tell('look', l); }
+  }
+  pollT = setTimeout(poll, wait);
+}
+const top = () => { win.setAlwaysOnTop(true, 'screen-saver'); win.moveTop(); };
+function show() { if (!win.isVisible()) win.showInactive(); top(); }
+
+/* ---------- menu, tray ---------- */
+const startup = (v) => { db.settings.startup = v; save(); if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: v, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath }); };
+async function pickPhoto() {
+  menuOpen = true;
+  const r = await dialog.showOpenDialog({ title: 'Choose a picture for your avatar', filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg'] }], properties: ['openFile'] }); menuOpen = false;
+  if (r.canceled) return; let img = nativeImage.createFromPath(r.filePaths[0]); if (img.isEmpty()) return dialog.showErrorBox('That picture could not be opened', 'Try a PNG or JPG file.');
+  const { width: w, height: h } = img.getSize(), s = Math.min(w, h);
+  const png = img.crop({ x: (w - s) >> 1, y: (h - s) >> 1, width: s, height: s }).resize({ width: 192, height: 192, quality: 'best' }).toPNG();
+  fs.writeFileSync(photoFile, png); photo = 'data:image/png;base64,' + png.toString('base64'); commit();
+}
+const menu = () => {
+  const s = db.settings, radio = (label, v) => ({ label, type: 'radio', checked: s.nag === v, click: () => { s.nag = v; commit(); } });
+  return Menu.buildFromTemplate([
+    { label: 'Speak a reminder', accelerator: keyOk ? s.key : undefined, registerAccelerator: false, click: talk },
+    { label: 'Open my list', accelerator: LIST_KEY, registerAccelerator: false, click: () => summon(true) },
+    { type: 'separator' },
+    { label: 'Avatar', submenu: [...Object.keys(COLORS).map((c) => ({ label: c, type: 'radio', checked: !photo && s.color === c, click: () => { s.color = c; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), { type: 'separator' }, { label: 'Use my own picture…', type: photo ? 'checkbox' : 'normal', checked: !!photo, click: pickPhoto }] },
+    { label: 'Tasks with no time', submenu: [radio('Nudge me every hour', 60), radio('Nudge me every 2 hours', 120), radio('Nudge me every 4 hours', 240), radio('Just stay on the island', 0)] },
+    { label: 'Play a sound', type: 'checkbox', checked: !s.mute, click: () => { s.mute = !s.mute; commit(); } },
+    { label: 'Start with Windows', type: 'checkbox', checked: !!s.startup, click: () => startup(!s.startup) },
+    { type: 'separator' },
+    { label: 'Position', submenu: [['Top left', 0], ['Top centre', .5], ['Top right', 1]].map(([label, w]) => ({ label, click: () => spot(w) })) },
+    { label: 'Talk shortcut', submenu: KEYS.map((k) => ({ label: pretty(k), type: 'radio', checked: s.key === k, click: () => { s.key = k; keys(); commit(); } })) },
+    win.isVisible() ? { label: 'Hide until the next reminder', click: () => { tell('open', { v: false }); win.hide(); } } : { label: 'Show the island', click: show },
+    { label: 'Quit Nudge', click: () => { quitting = true; app.quit(); } },
+  ]);
+};
+function trayTip() { if (tray) { const n = db.tasks.length; tray.setToolTip(n ? `Nudge: ${n} to remember. ${keyOk ? pretty(db.settings.key) + ' to speak' : ''}` : 'Nudge'); } }
+function summon(v) { show(); win.focus(); tell('open', { v }); }
+
+function talk() { show(); tell('talk'); }
+function keys() { // if another app already owns the shortcut, take the next free one
+  globalShortcut.unregisterAll(); keyOk = false;
+  for (const k of [db.settings.key, ...KEYS]) if (globalShortcut.register(k, talk)) { db.settings.key = k; keyOk = true; break; }
+  globalShortcut.register(LIST_KEY, () => summon());
+}
+app.on('second-instance', () => summon(true));
+app.whenReady().then(() => {
+  load(); keys();
+  session.defaultSession.setPermissionRequestHandler((_w, p, cb) => cb(p === 'media')); session.defaultSession.setPermissionCheckHandler((_w, p) => p === 'media');
+  if (db.settings.startup === null) startup(true);
+  win = new BrowserWindow({ width: WIN_W, height: WIN_H, show: false, frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false, thickFrame: false, alwaysOnTop: true, title: 'Nudge', ...(process.platform === 'win32' ? { type: 'toolbar' } : {}), webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false } });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.on('render-process-gone', () => { if (!quitting) win.reload(); });
+  win.loadFile(path.join(__dirname, 'index.html'));
+  win.on('blur', () => { if (!menuOpen) tell('blur'); });
+  win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide(); } }); app.on('before-quit', () => { quitting = true; });
+  tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'tray.png'))); trayTip();
+  tray.on('click', () => summon(true)); tray.on('right-click', () => tray.popUpContextMenu(menu()));
+  for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => setTimeout(() => place(true), 300));
+  powerMonitor.on('resume', () => { place(true); tick(); });
+  setInterval(tick, 1000); setInterval(() => win.isVisible() && !menuOpen && win.setAlwaysOnTop(true, 'screen-saver'), 15000); poll();
+});
+ipcMain.on('nudge', (_e, type, x) => { if (Object.hasOwn(on, type)) on[type](x); });
+app.on('will-quit', () => globalShortcut.unregisterAll()); app.on('window-all-closed', () => {});
