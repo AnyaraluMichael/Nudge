@@ -1,1 +1,2 @@
 src/wake-words.txt text eol=lf
+src/wake/*.txt text eol=lf

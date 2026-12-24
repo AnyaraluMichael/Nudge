@@ -3,6 +3,7 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { nextOccurrence } = require('./parse'), brain = require('./brain'), hands = require('./hands');
 const WIN_W = 440, WIN_H = 560, TOP = 12, MIN = 6e4;
 const KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Control+Alt+R', 'F9'], LIST_KEY = 'Control+Alt+N', pretty = (k) => k.replace('Control', 'Ctrl').replace(/\+/g, ' + ');
+const PHRASES = [{ id: 'hey-michael', say: 'Hey Michael' }, { id: 'michael', say: 'Michael' }, { id: 'hey-guru', say: 'Hey Guru' }], phrase = () => PHRASES.find((p) => p.id === db.settings.phrase) || PHRASES[0];
 const COLORS = { Marigold: ['#ffc145', '#2b1a00'], Coral: ['#ff8a70', '#330c02'], Mint: ['#6fe0b0', '#00281a'], Sky: ['#7cc4ff', '#001f38'], Lilac: ['#c3a6ff', '#1c0a40'] };
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.setAppUserModelId('com.michael.nudge');
@@ -23,7 +24,7 @@ function save() {
   try { fs.mkdirSync(path.dirname(file), { recursive: true }); if (fs.existsSync(file)) fs.copyFileSync(file, file + '.bak'); fs.writeFileSync(file + '.tmp', JSON.stringify(db, null, 1)); fs.renameSync(file + '.tmp', file); } catch (e) { console.error(e); }
 }
 const linked = () => (db.settings.via === 'plan' ? 'plan' : brain.hasKey() ? 'key' : '');
-const state = () => ({ tasks: db.tasks, settings: { ...db.settings, color: COLORS[db.settings.color] || COLORS.Marigold, key: keyOk ? pretty(db.settings.key) : '' }, photo, brain: linked() });
+const state = () => ({ tasks: db.tasks, settings: { ...db.settings, color: COLORS[db.settings.color] || COLORS.Marigold, call: phrase().say, key: keyOk ? pretty(db.settings.key) : '' }, photo, brain: linked() });
 const tell = (type, x) => win && !win.isDestroyed() && win.webContents.send('nudge', type, x);
 const commit = () => { save(); tell('state', state()); trayTip(); };
 
@@ -94,6 +95,7 @@ const on = {
   async connect(key) { const err = await brain.connect(key); if (!err) { db.settings.via = 'key'; commit(); } tell('connected', err); },
   async usePlan() { const err = await brain.connectPlan(); if (!err) { db.settings.via = 'plan'; commit(); } tell('connected', err); },
   getKey() { shell.openExternal('https://platform.claude.com/settings/keys'); },
+  signIn() { brain.openSignIn(); },
   getCode() { shell.openExternal('https://code.claude.com/docs/en/quickstart'); },
   applyUpdate() { if (update.state !== 'ready') return; save(); quitting = true; updater.quitAndInstall(true, true); },
   mic(x) { micProblem = x; },
@@ -142,7 +144,7 @@ function ears() {
 let waker = null;
 function wakeUp() {
   if (waker) return waker;
-  const c = waker = utilityProcess.fork(path.join(__dirname, 'wake.js'), [app.isPackaged ? path.join(process.resourcesPath, 'voice') : path.join(__dirname, '..', 'voice'), db.settings.keen ? 'keen' : 'normal'], { serviceName: 'Guru wake phrase' });
+  const c = waker = utilityProcess.fork(path.join(__dirname, 'wake.js'), [app.isPackaged ? path.join(process.resourcesPath, 'voice') : path.join(__dirname, '..', 'voice'), db.settings.keen ? 'keen' : 'normal', phrase().id], { serviceName: 'Guru wake phrase' });
   c.on('message', () => { if (!talking && db.settings.wake) { show(); tell('talk', { woken: true }); } }); c.on('exit', () => { if (waker === c) waker = null; }); return c;
 }
 
@@ -220,7 +222,7 @@ const menu = () => {
     { label: 'Open my list', accelerator: LIST_KEY, registerAccelerator: false, click: () => summon(true) },
     { type: 'separator' },
     ...(micProblem ? [{ label: micProblem, click: () => on.micSettings() }] : []),
-    { label: 'Hey Guru', submenu: [['Listening', true, false], ['Listening, extra sensitive', true, true], ['Off', false, false]].map(([label, w, k]) => ({ label, type: 'radio', checked: s.wake === w && (!w || !!s.keen === k), click: () => { s.wake = w; s.keen = k; const c = waker; waker = null; c?.kill(); commit(); } })) },
+    { label: `Wake phrase: ${phrase().say}`, submenu: [...PHRASES.map((p) => ({ label: p.id === 'michael' ? 'Just “Michael”, wakes when anyone says it' : `“${p.say}”`, type: 'radio', checked: phrase().id === p.id, click: () => { s.phrase = p.id; const c = waker; waker = null; c?.kill(); commit(); } })), { type: 'separator' }, ...[['Listening', true, false], ['Listening, extra sensitive', true, true], ['Off', false, false]].map(([label, w, k]) => ({ label, type: 'radio', checked: s.wake === w && (!w || !!s.keen === k), click: () => { s.wake = w; s.keen = k; const c = waker; waker = null; c?.kill(); commit(); } }))] },
     linked() ? { label: 'Claude', submenu: [{ label: linked() === 'plan' ? 'Using your Claude plan' : 'Using your API key', enabled: false }, { label: 'Change…', click: link }, { type: 'separator' }, ...[['Quick (Haiku)', 'haiku'], ['Smart (Sonnet)', 'sonnet'], ['Deepest, slower (Opus)', 'opus']].map(([label, d]) => ({ label, type: 'radio', checked: s.depth === d, click: () => { s.depth = d; commit(); } })), { type: 'separator' }, { label: 'Disconnect Claude', click: () => { brain.forget(); s.via = null; commit(); } }] } : { label: 'Connect Claude…', click: link },
     { label: 'Files', submenu: [{ label: 'Let Guru use my files', type: 'checkbox', checked: s.files, click: () => { s.files = !s.files; commit(); } }, { type: 'separator' }, ...hands.standard().map((d) => ({ label: path.basename(d), enabled: false })), ...s.extra.map((d) => ({ label: d, submenu: [{ label: 'Stop using this folder', click: () => { s.extra = s.extra.filter((x) => x !== d); commit(); } }] })), { type: 'separator' }, { label: 'Add a folder…', click: addFolder }] },
     { type: 'separator' },

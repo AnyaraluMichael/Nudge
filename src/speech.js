@@ -36,7 +36,7 @@ function normalise(s) {
   return s.replace(/\s+/g, ' ').trim();
 }
 
-const LEAD = /^(?:(?:okay|ok|so|um+|uh+|erm|hey|hi|guru|nudge|alright|right|and|also|then|well|please|yeah|yes)\b[,.]?\s*)+/i;
+const LEAD = /^(?:(?:hey,? (?:michael|micheal|guru)|okay|ok|so|um+|uh+|erm|hey|hi|guru|nudge|alright|right|and|also|then|well|please|yeah|yes)\b[,.]?\s*)+/i;
 const ASK = /^(?:(?:can|could|would) you\s+)?(?:(?:i\s+)?(?:want|need|would like|'d like)\s+(?:you\s+)?to\s+)?(?:please\s+)?(?:(?:set|add|create|make)\s+(?:me\s+)?a\s+(?:reminder|task)\b|(?:remind|tell|nudge|ping|alert)\s+me\b|don'?t\s+(?:let me\s+)?forget\b|(?:i|we)(?:'ve| have)?\s+(?:need|have|got|must|should)\b(?=\s+to\b)|i must\b|i should\b)\s*(?:to\b\s*)?/i;
 function strip(s) { let p; do { p = s; s = s.replace(LEAD, '').replace(ASK, ''); } while (s !== p); return s.trim(); }
 

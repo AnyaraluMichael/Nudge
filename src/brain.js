@@ -1,5 +1,5 @@
 // The thinking part. Sends the words you said and your reminder list to Claude, gets back a reply and a list of changes.
-const { safeStorage, net, app } = require('electron'), fs = require('fs'), path = require('path'), os = require('os'), { spawn } = require('child_process');
+const { safeStorage, net, app, shell } = require('electron'), fs = require('fs'), path = require('path'), os = require('os'), { spawn } = require('child_process');
 const MODELS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-6', opus: 'claude-opus-5-6' };
 const URL_ = !app.isPackaged && process.env.NUDGE_TEST_API || 'https://api.anthropic.com/v1/messages';
 const file = () => path.join(app.getPath('userData'), 'claude.key');
@@ -66,7 +66,7 @@ function findCode() {
 }
 const room = () => { const d = path.join(app.getPath('userData'), 'claude-code'); fs.mkdirSync(d, { recursive: true }); return d; };
 const oops = (say) => Object.assign(new Error(say), { say });
-const SIGN_IN = 'Claude Code is here but not signed in. Open PowerShell, type claude, sign in with your Claude account, then try again.';
+const SIGN_IN = 'Claude Code is here but not signed in. Open the sign-in window, press Enter on Dark mode, choose Claude account with subscription, then come back and try again.';
 let running = null; const cancel = () => { const c = running; running = null; c?.kill(); };
 function code(args, input = '', ms = 60000) {
   const exe = findCode(); if (!exe) return Promise.reject(oops('Claude Code isn’t on this laptop yet. Install it, sign in once, then try again.'));
@@ -133,4 +133,5 @@ async function think(text, tasks, depth, via, laptop) {
   const a = raw.indexOf('{'), z = raw.lastIndexOf('}'); let j; try { j = JSON.parse(raw.slice(a, z + 1)); } catch { if (a >= 0 || !raw.trim()) throw oops('Claude’s answer came back garbled. Try again.'); j = { reply: raw, changes: [], actions: [] }; }
   const out = clean(j, tasks, now); talk = [...talk, said, { role: 'assistant', content: raw }].slice(-8); talkAt = now; return { ...out, looked };
 }
-module.exports = { cancel, hasKey, connect, connectPlan, forget, think, explain, clean };
+const openSignIn = () => { const exe = findCode(); if (exe) shell.openPath(exe); }; // Claude Code opens in its own window and asks to sign in
+module.exports = { openSignIn, cancel, hasKey, connect, connectPlan, forget, think, explain, clean };

@@ -1,6 +1,6 @@
 const {_electron}=require('playwright-core'),fs=require('fs'),mock=require('./mock');const wait=(n)=>new Promise(r=>setTimeout(r,n));
 (async()=>{mock.start(8123);fs.rmSync('/tmp/nd4',{recursive:true,force:true});
- const a=await _electron.launch({executablePath:require('electron'),env:{...process.env,NUDGE_TEST_API:'http://127.0.0.1:8123/v1/messages'},args:['.','--no-sandbox','--password-store=basic','--user-data-dir=/tmp/nd4','--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--use-file-for-fake-audio-capture=/home/claude/island/test/hey-guru.wav%noloop']});
+ const a=await _electron.launch({executablePath:require('electron'),env:{...process.env,NUDGE_TEST_API:'http://127.0.0.1:8123/v1/messages'},args:['.','--no-sandbox','--password-store=basic','--user-data-dir=/tmp/nd4','--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--use-file-for-fake-audio-capture=/home/claude/island/test/hey-michael.wav%noloop']});
  a.process().stderr.on('data',d=>{if(/claude|speech|TypeError|Error:/i.test(d)&&!/dbus|NODE_OPTION|gpu|atom_cache/i.test(d))console.log('ERR',String(d).slice(0,300))});
  const p=await a.firstWindow();p.on('pageerror',e=>console.log('PAGE',String(e)));await p.evaluate(()=>{document.body.style.background='#8fa0b3'});
  const M=()=>p.evaluate(()=>document.getElementById('island').dataset.mode),shot=(n)=>p.screenshot({path:`shots/t-${n}.png`});await wait(1500);await shot('0');

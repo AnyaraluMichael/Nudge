@@ -3,7 +3,7 @@ const { _electron } = require('playwright-core'), fs = require('fs'), path = req
 const wait = (n) => new Promise((r) => setTimeout(r, n)), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nudge-'));
 (async () => {
   fs.mkdirSync('shots', { recursive: true });
-  const a = await _electron.launch({ executablePath: process.argv[2], args: ['--no-sandbox', `--user-data-dir=${dir}`, '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${path.resolve('test/hey-guru.wav')}%noloop`] });
+  const a = await _electron.launch({ executablePath: process.argv[2], args: ['--no-sandbox', `--user-data-dir=${dir}`, '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${path.resolve('test/hey-michael.wav')}%noloop`] });
   const p = await a.firstWindow(); const errs = []; p.on('pageerror', (e) => errs.push(String(e))); await wait(3000);
   const desk = (n) => { if (process.platform === 'win32') try { execSync(`powershell -c "Add-Type -A System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$b.Size); $i.Save('${path.resolve('shots', n + '.png')}')"`); } catch (e) { console.log(String(e)); } };
   desk('win-1-resting'); await p.waitForFunction(() => document.getElementById('island').dataset.mode === 'voice', null, { timeout: 30000 }); console.log('woken by voice'); await wait(1200); desk('win-2-listening');

@@ -43,7 +43,7 @@ function drawPanel() {
   if (sorting) return;
   $('sort').classList.toggle('on', n > 1); $('sort').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.sort === 'mine') === mine)));
   const html = items.map((t) => `<li data-id="${t.id}" class="${t.ringing ? 'late' : ''}"><button class="check" aria-label="Mark ${esc(t.title)} done">${icon('tick')}</button><button class="txt" title="Edit"><strong>${esc(t.title)}</strong><span>${t.repeat ? icon('repeat') : ''}${t.ringing && t.due ? ago(t.ringAt || t.due) : at(t) ? when(at(t)) + (t.snooze ? ' (snoozed)' : '') : 'Until you tick it off'}${t.repeat ? ' · ' + rep(t.repeat) : ''}</span></button><button class="icon del" aria-label="Delete ${esc(t.title)}">${icon('del')}</button>${mine && n > 1 ? `<span class="handle" title="Drag to reorder">${icon('handle')}</span>` : ''}</li>`).join('')
-    || `<li class="empty">Press ${esc(S.settings.key || 'the mic')} and say it: “Remind me to submit my assignment by 12.” No time? It stays here until you tick it off.</li>`;
+    || `<li class="empty">${S.settings.wake ? `Say “${esc(S.settings.call || '')}”, or press` : 'Press'} ${esc(S.settings.key || 'the mic')}, then: “Remind me to submit my assignment by 12.” No time? It stays here until you tick it off.</li>`;
   if (html !== listKey) { const y = $('list').scrollTop; $('list').innerHTML = listKey = html; $('list').scrollTop = y; }
 }
 let hintKey = '';
@@ -217,7 +217,7 @@ function offerUpdate() { // waits for a quiet moment
 setInterval(offerUpdate, 5000);
 function closeHeard() { if (!heard) return; if ($('heard').matches(':hover') && Date.now() - heard.t0 < 20000) { heardT = setTimeout(closeHeard, 2000); return; } heard = null; nudge.send('voice', 'idle'); draw(); }
 const fail = (msg, settings) => { nudge.send('voice', 'cancel'); showHeard(settings || msg.startsWith('No') ? 'Can’t hear you' : 'Didn’t catch that', `<li class="plain">${esc(msg)}</li>`, false, settings); };
-const CALL = /^\W*(?:(?:hey|hay)\W+(?!remind|what|open|call|can|set|i\b)[\w']+|(?:(?:hi|he|a|okay|ok|and|they)\W+)?(?:guru'?s?|gooroo|gooru|guroo|goru|garou|kuru|gurru|juru))\b\W*/i;
+const CALL = /^\W*(?:(?:hey|hay)\W+(?!remind|what|open|call|can|set|i\b)[\w']+|(?:(?:hi|he|a|okay|ok|and|they)\W+)?(?:mich(?:ae|ea|e)l(?:'?s)?|mikael|mikel|mike|guru'?s?|gooroo|gooru|guroo|goru|garou|kuru|gurru|juru))\b\W*/i;
 let confirming = false; const DOING = /^(?:open|launch|find|move|copy|rename|delete|create|make|write|turn|play|pause|lock|mute|look|search|read)\b/i;
 const QUESTION = /^(?:what|which|how|when|who|where|why|should|do i|am i|is there|show|list|read|tell me|explain|can you|could you|who's|what's|how's)\b/i;
 const line = (kind, p) => `<li>${kind ? `<i>${kind}</i>` : ''}<b>${esc(p.title)}</b><span class="${p.due ? '' : 'plain'}">${kind === 'Done' || kind === 'Removed' ? '' : p.due ? when(p.due) + (p.repeat ? ' · ' + rep(p.repeat) : '') : 'No time, stays until you tick it off'}</span></li>`;
@@ -242,12 +242,12 @@ function onThought(x) {
   if (c.length || did.length) { glad(); pop(); }
 }
 /* ---------- connecting Claude ---------- */
-const linkBusy = (on, msg = '') => { $('lGo').disabled = $('lPlan').disabled = on; $('lMsg').textContent = msg; $('lCode').hidden = on || !/isn’t on this laptop/.test(msg); layout(); };
+const linkBusy = (on, msg = '') => { $('lGo').disabled = $('lPlan').disabled = on; $('lMsg').textContent = msg; $('lCode').hidden = on || !/isn’t on this laptop/.test(msg); $('lSign').hidden = on || !/not signed in/.test(msg); layout(); };
 function setLink(v) { linking = v; open = false; $('lKey').value = ''; linkBusy(false); draw(); if (v) $('lPlan').focus({ preventScroll: true }); }
-$('lForm').onsubmit = (e) => { e.preventDefault(); $('lGo').click(); }; $('lClose').onclick = () => setLink(false); $('lGet').onclick = () => nudge.send('getKey'); $('lCode').onclick = () => nudge.send('getCode');
+$('lForm').onsubmit = (e) => { e.preventDefault(); $('lGo').click(); }; $('lClose').onclick = () => setLink(false); $('lGet').onclick = () => nudge.send('getKey'); $('lSign').onclick = () => nudge.send('signIn'); $('lCode').onclick = () => nudge.send('getCode');
 $('lPlan').onclick = () => { linkBusy(true, 'Checking with Claude Code'); nudge.send('usePlan'); };
 $('lGo').onclick = () => { const k = $('lKey').value.trim(); if (!k) return $('lKey').focus(); linkBusy(true, 'Checking with Claude'); nudge.send('connect', k); };
-function onConnected(err) { if (err) return linkBusy(false, err); setLink(false); showHeard('Claude is connected', '', false, false, `${S.brain === 'plan' ? 'Using your Claude plan. ' : ''}Try “${S.settings.wake ? 'Hey Guru, ' : ''}what did I download this week?”`); glad(); pop(); }
+function onConnected(err) { if (err) return linkBusy(false, err); setLink(false); showHeard('Claude is connected', '', false, false, `${S.brain === 'plan' ? 'Using your Claude plan. ' : ''}Try “${S.settings.wake ? S.settings.call + ', ' : ''}what did I download this week?”`); glad(); pop(); }
 $('pillMic').onclick = $('mic').onclick = () => startVoice(); $('vStop').onclick = () => stopVoice(); $('vCancel').onclick = () => stopVoice(true);
 $('hUndo').onclick = () => { nudge.send(heard?.update ? 'mic' : heard?.ask ? 'no' : 'undo', heard?.update ? micBad : undefined); heard = null; nudge.send('voice', 'idle'); draw(); };
 $('hMore').onclick = () => { if (heard?.update) { heard.ask = false; $('hMore').lastElementChild.textContent = 'Updating'; return nudge.send('applyUpdate'); } if (heard?.ask) { confirming = true; heard.ask = false; $('hMore').lastElementChild.textContent = 'Doing it'; return nudge.send('yes'); } if (heard?.settings) { nudge.send('micSettings'); heard = null; nudge.send('voice', 'idle'); draw(); } else startVoice(); };
