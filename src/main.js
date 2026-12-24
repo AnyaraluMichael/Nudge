@@ -4,9 +4,10 @@ const { nextOccurrence } = require('./parse'), brain = require('./brain'), hands
 const WIN_W = 440, WIN_H = 560, TOP = 12, MIN = 6e4;
 const KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Control+Alt+R', 'F9'], LIST_KEY = 'Control+Alt+N', pretty = (k) => k.replace('Control', 'Ctrl').replace(/\+/g, ' + ');
 const COLORS = { Marigold: ['#ffc145', '#2b1a00'], Coral: ['#ff8a70', '#330c02'], Mint: ['#6fe0b0', '#00281a'], Sky: ['#7cc4ff', '#001f38'], Lilac: ['#c3a6ff', '#1c0a40'] };
-if (!app.requestSingleInstanceLock()) app.quit();
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.setAppUserModelId('com.michael.nudge');
+if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), 'Nudge')); // the app was called Nudge first: keep its reminders and settings
+if (!app.requestSingleInstanceLock()) app.quit();
 
 let win, tray, file, photoFile, photo = '', undo = null, menuOpen = false, quitting = false;
 let db = { tasks: [], settings: { mute: false, color: 'Marigold', nag: 120, pos: null, startup: null, sort: 'time', key: KEYS[0], wake: true, look: 'mark', depth: 'sonnet', files: true, extra: [], via: null } };
@@ -27,8 +28,8 @@ const tell = (type, x) => win && !win.isDestroyed() && win.webContents.send('nud
 const commit = () => { save(); tell('state', state()); trayTip(); };
 
 /* ---------- reminders ---------- */
-let talking = false, keyOk = false, thought = 0, waiting = null;
-const FILL = "(?:[\\s,.!]+(?:please|nudge|thanks|thank you|yes|do it|do that|go ahead|go on|that'?s fine|sure|okay|no|don'?t|leave it|cancel|it))*\\W*$";
+let micProblem = '', talking = false, keyOk = false, thought = 0, waiting = null;
+const FILL = "(?:[\\s,.!]+(?:please|guru|nudge|thanks|thank you|yes|do it|do that|go ahead|go on|that'?s fine|sure|okay|no|don'?t|leave it|cancel|it))*\\W*$";
 const YES = new RegExp(`^\\W*(?:yes|yeah|yep|yup|sure|okay|ok|do it|do that|go ahead|go on|please do|confirm)${FILL}`, 'i'), NO = new RegExp(`^\\W*(?:no|nope|don'?t|cancel|stop|leave it|never ?mind)${FILL}`, 'i');
 const hold = (list) => { if (!list?.length) return null; waiting = { list, at: Date.now() }; return list.map((a) => a.label); };
 const reach = () => [...hands.standard(), ...db.settings.extra.filter((d) => fs.existsSync(d))];
@@ -94,6 +95,8 @@ const on = {
   async usePlan() { const err = await brain.connectPlan(); if (!err) { db.settings.via = 'plan'; commit(); } tell('connected', err); },
   getKey() { shell.openExternal('https://platform.claude.com/settings/keys'); },
   getCode() { shell.openExternal('https://code.claude.com/docs/en/quickstart'); },
+  applyUpdate() { if (update.state !== 'ready') return; save(); quitting = true; updater.quitAndInstall(true, true); },
+  mic(x) { micProblem = x; },
   wakeAudio(x) { if (db.settings.wake && !talking) wakeUp().postMessage(x); },
   voice(v, before) { if (v === 'start') { talking = true; ears().postMessage({ type: 'start', before }); } else { if (v !== 'stop') talking = false; child?.postMessage({ type: v }); } },
   audio(samples) { child?.postMessage({ type: 'audio', samples }); },
@@ -110,12 +113,27 @@ const on = {
   drag(v) { v ? dragStart() : dragEnd(); },
 };
 
+/* ---------- updates over the air: found and downloaded quietly, installed only on your say-so or when you quit ---------- */
+let updater = null, update = { state: '' };
+function updates(ask) {
+  if (!app.isPackaged) return;
+  if (!updater) {
+    updater = require('electron-updater').autoUpdater; Object.assign(updater, { autoDownload: true, autoInstallOnAppQuit: true, allowDowngrade: false, logger: null });
+    updater.on('update-available', (i) => { update = { state: 'loading', v: i.version }; }); updater.on('update-not-available', () => { update = { state: 'latest' }; });
+    updater.on('download-progress', (p) => { update.pct = Math.round(p.percent); });
+    updater.on('update-downloaded', (i) => { update = { state: 'ready', v: i.version }; tell('update', { v: i.version }); });
+    updater.on('error', (e) => { console.error('update', String(e.message).slice(0, 200)); if (update.state !== 'ready') update = { state: 'failed' }; });
+  }
+  if (update.state === 'ready') return ask && tell('update', { v: update.v }); if (update.state === 'loading') return;
+  updater.checkForUpdates().catch(() => {}).then(() => { if (ask) tell('note', update.state === 'latest' ? ['You’re up to date', `This is Guru ${app.getVersion()}, the newest version.`] : update.state === 'loading' ? ['Update found', `Guru ${update.v} is downloading. I’ll tell you when it’s ready.`] : update.state === 'failed' ? ['Couldn’t check', 'I couldn’t reach the update page. Check your internet and try again.'] : null); });
+}
+
 /* ---------- speech engine: starts when you talk, leaves memory after 10 quiet minutes ---------- */
 let child = null, restT;
 function ears() {
   clearTimeout(restT); restT = setTimeout(() => { const c = child; child = null; c?.kill(); }, 10 * MIN);
   if (child) return child;
-  const c = child = utilityProcess.fork(path.join(__dirname, 'ears.js'), [app.isPackaged ? path.join(process.resourcesPath, 'voice') : path.join(__dirname, '..', 'voice')], { serviceName: 'Nudge speech' });
+  const c = child = utilityProcess.fork(path.join(__dirname, 'ears.js'), [app.isPackaged ? path.join(process.resourcesPath, 'voice') : path.join(__dirname, '..', 'voice')], { serviceName: 'Guru speech' });
   c.on('message', (m) => { if (m.type === 'text' || m.type === 'error') setTimeout(() => { talking = false; }, 1500); if (m.type === 'error') console.error('speech', m.message); tell(m.type === 'error' ? 'voiceError' : m.type, m); });
   c.on('exit', () => { if (child === c) { child = null; talking = false; tell('voiceError'); } });
   return c;
@@ -124,7 +142,7 @@ function ears() {
 let waker = null;
 function wakeUp() {
   if (waker) return waker;
-  const c = waker = utilityProcess.fork(path.join(__dirname, 'wake.js'), [app.isPackaged ? path.join(process.resourcesPath, 'voice') : path.join(__dirname, '..', 'voice'), db.settings.keen ? 'keen' : 'normal'], { serviceName: 'Nudge wake phrase' });
+  const c = waker = utilityProcess.fork(path.join(__dirname, 'wake.js'), [app.isPackaged ? path.join(process.resourcesPath, 'voice') : path.join(__dirname, '..', 'voice'), db.settings.keen ? 'keen' : 'normal'], { serviceName: 'Guru wake phrase' });
   c.on('message', () => { if (!talking && db.settings.wake) { show(); tell('talk', { woken: true }); } }); c.on('exit', () => { if (waker === c) waker = null; }); return c;
 }
 
@@ -183,7 +201,7 @@ function show() { if (!win.isVisible()) win.showInactive(); top(); }
 /* ---------- menu, tray ---------- */
 const startup = (v) => { db.settings.startup = v; save(); if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: v, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath }); };
 async function addFolder() {
-  menuOpen = true; const r = await dialog.showOpenDialog({ title: 'Choose a folder Nudge may use', properties: ['openDirectory'] }); menuOpen = false; if (r.canceled) return;
+  menuOpen = true; const r = await dialog.showOpenDialog({ title: 'Choose a folder Guru may use', properties: ['openDirectory'] }); menuOpen = false; if (r.canceled) return;
   const d = r.filePaths[0], home = app.getPath('home'), rel = path.relative(d, home); if (path.parse(d).root === d || !rel || !rel.startsWith('..')) return dialog.showErrorBox('That’s too much to share', 'Choose a smaller folder, not a whole drive or your whole user folder. Those hold passwords and settings.');
   if (!db.settings.extra.includes(d)) db.settings.extra.push(d); commit();
 }
@@ -201,22 +219,24 @@ const menu = () => {
     { label: 'Speak a reminder', accelerator: keyOk ? s.key : undefined, registerAccelerator: false, click: talk },
     { label: 'Open my list', accelerator: LIST_KEY, registerAccelerator: false, click: () => summon(true) },
     { type: 'separator' },
-    { label: 'Hey Nudge', submenu: [['Listening', true, false], ['Listening, extra sensitive', true, true], ['Off', false, false]].map(([label, w, k]) => ({ label, type: 'radio', checked: s.wake === w && (!w || !!s.keen === k), click: () => { s.wake = w; s.keen = k; const c = waker; waker = null; c?.kill(); commit(); } })) },
+    ...(micProblem ? [{ label: micProblem, click: () => on.micSettings() }] : []),
+    { label: 'Hey Guru', submenu: [['Listening', true, false], ['Listening, extra sensitive', true, true], ['Off', false, false]].map(([label, w, k]) => ({ label, type: 'radio', checked: s.wake === w && (!w || !!s.keen === k), click: () => { s.wake = w; s.keen = k; const c = waker; waker = null; c?.kill(); commit(); } })) },
     linked() ? { label: 'Claude', submenu: [{ label: linked() === 'plan' ? 'Using your Claude plan' : 'Using your API key', enabled: false }, { label: 'Change…', click: link }, { type: 'separator' }, ...[['Quick (Haiku)', 'haiku'], ['Smart (Sonnet)', 'sonnet'], ['Deepest, slower (Opus)', 'opus']].map(([label, d]) => ({ label, type: 'radio', checked: s.depth === d, click: () => { s.depth = d; commit(); } })), { type: 'separator' }, { label: 'Disconnect Claude', click: () => { brain.forget(); s.via = null; commit(); } }] } : { label: 'Connect Claude…', click: link },
-    { label: 'Files', submenu: [{ label: 'Let Nudge use my files', type: 'checkbox', checked: s.files, click: () => { s.files = !s.files; commit(); } }, { type: 'separator' }, ...hands.standard().map((d) => ({ label: path.basename(d), enabled: false })), ...s.extra.map((d) => ({ label: d, submenu: [{ label: 'Stop using this folder', click: () => { s.extra = s.extra.filter((x) => x !== d); commit(); } }] })), { type: 'separator' }, { label: 'Add a folder…', click: addFolder }] },
+    { label: 'Files', submenu: [{ label: 'Let Guru use my files', type: 'checkbox', checked: s.files, click: () => { s.files = !s.files; commit(); } }, { type: 'separator' }, ...hands.standard().map((d) => ({ label: path.basename(d), enabled: false })), ...s.extra.map((d) => ({ label: d, submenu: [{ label: 'Stop using this folder', click: () => { s.extra = s.extra.filter((x) => x !== d); commit(); } }] })), { type: 'separator' }, { label: 'Add a folder…', click: addFolder }] },
     { type: 'separator' },
     { label: 'Avatar', submenu: [...[['23, dark', 'mark'], ['23, light', 'light']].map(([label, look]) => ({ label, type: 'radio', checked: !photo && s.look === look, click: () => { s.look = look; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), ...Object.keys(COLORS).map((c) => ({ label: `Bell, ${c.toLowerCase()}`, type: 'radio', checked: !photo && s.look === 'bell' && s.color === c, click: () => { s.look = 'bell'; s.color = c; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), { type: 'separator' }, { label: 'Use my own picture…', type: photo ? 'checkbox' : 'normal', checked: !!photo, click: pickPhoto }] },
-    { label: 'Tasks with no time', submenu: [radio('Nudge me every hour', 60), radio('Nudge me every 2 hours', 120), radio('Nudge me every 4 hours', 240), radio('Just stay on the island', 0)] },
+    { label: 'Tasks with no time', submenu: [radio('Remind me every hour', 60), radio('Remind me every 2 hours', 120), radio('Remind me every 4 hours', 240), radio('Just stay on the island', 0)] },
     { label: 'Play a sound', type: 'checkbox', checked: !s.mute, click: () => { s.mute = !s.mute; commit(); } },
     { label: 'Start with Windows', type: 'checkbox', checked: !!s.startup, click: () => startup(!s.startup) },
     { type: 'separator' },
     { label: 'Position', submenu: [['Top left', 0], ['Top centre', .5], ['Top right', 1]].map(([label, w]) => ({ label, click: () => spot(w) })) },
     { label: 'Talk shortcut', submenu: KEYS.map((k) => ({ label: pretty(k), type: 'radio', checked: s.key === k, click: () => { s.key = k; keys(); commit(); } })) },
     win.isVisible() ? { label: 'Hide until the next reminder', click: () => { tell('open', { v: false }); win.hide(); } } : { label: 'Show the island', click: show },
-    { label: 'Quit Nudge', click: () => { quitting = true; app.quit(); } },
+    { label: update.state === 'ready' ? `Install Guru ${update.v} now` : update.state === 'loading' ? `Downloading Guru ${update.v}${update.pct ? ` (${update.pct}%)` : ''}` : `Guru ${app.getVersion()}, check for updates`, enabled: update.state !== 'loading', click: () => { show(); update.state === 'ready' ? on.applyUpdate() : updates(true); } },
+    { label: 'Quit Guru', click: () => { quitting = true; app.quit(); } },
   ]);
 };
-function trayTip() { if (tray) { const n = db.tasks.length; tray.setToolTip(n ? `Nudge: ${n} to remember. ${keyOk ? pretty(db.settings.key) + ' to speak' : ''}` : 'Nudge'); } }
+function trayTip() { if (tray) { const n = db.tasks.length; tray.setToolTip(n ? `Guru: ${n} to remember. ${keyOk ? pretty(db.settings.key) + ' to speak' : ''}` : 'Guru'); } }
 function summon(v) { show(); win.focus(); tell('open', { v }); }
 
 function link() { show(); win.focus(); tell('link'); }
@@ -228,10 +248,11 @@ function keys() { // if another app already owns the shortcut, take the next fre
 }
 app.on('second-instance', () => summon(true));
 app.whenReady().then(() => {
-  load(); keys(); if (!app.isPackaged && process.env.NUDGE_TEST_API) safeStorage.setUsePlainTextEncryption?.(true);
+  load(); keys(); if (db.settings.startup) startup(true); // points Windows at the renamed app
+  if (!app.isPackaged && process.env.NUDGE_TEST_API) safeStorage.setUsePlainTextEncryption?.(true);
   session.defaultSession.setPermissionRequestHandler((_w, p, cb) => cb(p === 'media')); session.defaultSession.setPermissionCheckHandler((_w, p) => p === 'media');
   if (db.settings.startup === null) startup(true);
-  win = new BrowserWindow({ width: WIN_W, height: WIN_H, show: false, frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false, thickFrame: false, alwaysOnTop: true, title: 'Nudge', ...(process.platform === 'win32' ? { type: 'toolbar' } : {}), webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false } });
+  win = new BrowserWindow({ width: WIN_W, height: WIN_H, show: false, frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false, thickFrame: false, alwaysOnTop: true, title: 'Guru', ...(process.platform === 'win32' ? { type: 'toolbar' } : {}), webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.on('render-process-gone', () => { if (!quitting) win.reload(); });
   win.loadFile(path.join(__dirname, 'index.html'));
@@ -241,7 +262,7 @@ app.whenReady().then(() => {
   tray.on('click', () => summon(true)); tray.on('right-click', () => tray.popUpContextMenu(menu()));
   for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => setTimeout(() => place(true), 300));
   powerMonitor.on('resume', () => { place(true); tick(); tell('rearm'); });
-  setTimeout(() => hands.getApps().catch(() => {}), 4000); setInterval(tick, 1000); setInterval(() => win.isVisible() && !menuOpen && win.setAlwaysOnTop(true, 'screen-saver'), 15000); poll();
+  setTimeout(updates, 15000); setInterval(updates, 4 * 36e5); setTimeout(() => hands.getApps().catch(() => {}), 4000); setInterval(tick, 1000); setInterval(() => win.isVisible() && !menuOpen && win.setAlwaysOnTop(true, 'screen-saver'), 15000); poll();
 });
 ipcMain.on('nudge', (_e, type, x, more) => { if (Object.hasOwn(on, type)) on[type](x, more); });
 app.on('will-quit', () => globalShortcut.unregisterAll()); app.on('window-all-closed', () => {});

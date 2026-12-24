@@ -24,7 +24,7 @@ const SCHEMA = { type: 'object', additionalProperties: false, required: ['reply'
     to: S('move and copy only: the full new path including the file name. Otherwise ""'), content: S('write_file only: the text. Otherwise ""') } } } } };
 const pad = (n) => String(n).padStart(2, '0');
 const local = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-const RULES = `You are Nudge, a voice assistant that lives at the top of Michael's Windows laptop. He speaks to you; you receive a speech-to-text transcript, which can contain misheard words, so read it for what he most likely meant and fix obvious errors in titles. You do three things: keep his reminders, answer his questions, and do things on his laptop.
+const RULES = `You are Guru, a voice assistant that lives at the top of Michael's Windows laptop. He speaks to you; you receive a speech-to-text transcript, which can contain misheard words, so read it for what he most likely meant and fix obvious errors in titles. You do three things: keep his reminders, answer his questions, and do things on his laptop.
 
 Reminders
 - Capture every task he mentions, one reminder each. Never drop one.
@@ -56,7 +56,7 @@ async function call(key, body, ms = 20000) {
 const explain = (e) => (e.say ? e.say : e.status === 401 || e.status === 403 ? 'Claude didn’t accept that key. Copy it again from the Console.' : /credit|billing/i.test(e.message) || e.status === 402 ? 'That key has no credit left. Add some in the Console under Billing.' : e.status === 429 || e.status >= 500 ? 'Claude is busy right now. Try again in a minute.' : e.status ? `Claude said: ${e.message.slice(0, 140).replace(/[.\s]*$/, '.')}` : 'Couldn’t reach Claude. Check your internet.');
 
 /* ---------- your Claude plan, through Claude Code on this laptop ----------
-   Claude Code signs in and keeps its own login; Nudge never sees it. It runs with no tools, no plugins and an empty folder, so it can only answer. */
+   Claude Code signs in and keeps its own login; Guru never sees it. It runs with no tools, no plugins and an empty folder, so it can only answer. */
 function findCode() {
   const h = os.homedir(), w = process.platform === 'win32', exe = w ? 'claude.exe' : 'claude', E = process.env;
   const spots = [path.join(h, '.local', 'bin', exe)];
@@ -120,7 +120,7 @@ async function think(text, tasks, depth, via, laptop) {
   if (inFiles) {
     const all = laptop.files, row = (x) => (x.m ? `${x.p} | ${local(x.m).replace('T', ' ')} | ${Math.max(1, Math.round(x.s / 1024))} KB` : x.p), f = path.join(room(), 'files.txt'); fs.writeFileSync(f, all.map(row).join('\n'));
     files = `\n\nYou may look in these folders: ${laptop.folders.join('; ')}\nEvery file in them (${all.length}) is listed in ${f}, one per line as path | last changed | size. Read or search that list to find files, then read a file itself when its content matters. Changed most recently:\n${all.filter((x) => x.m).sort((a, b) => b.m - a.m).slice(0, 60).map(row).join('\n')}`;
-  } else files = '\n\nYou can’t see his files right now. If he asks about files, say that needs Nudge connected through his Claude plan, with file access on.';
+  } else files = '\n\nYou can’t see his files right now. If he asks about files, say that needs Guru connected through his Claude plan, with file access on.';
   if (via === 'plan') raw = await ask(system + files + inWords, (talk.length ? `Earlier in this conversation:\n${talk.map((m) => `${m.role === 'user' ? 'User' : 'You'}: ${m.content}`).join('\n')}\n\nNow the user says:\n` : '') + text, depth, laptop.folders);
   else {
     const body = { model: MODELS[depth] || MODELS.sonnet, max_tokens: 8000, output_config: { format: { type: 'json_schema', schema: SCHEMA } }, system: system + files, messages: [...talk, said] }, key = read(); let r;

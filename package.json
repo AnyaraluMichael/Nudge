@@ -1,12 +1,12 @@
 {
  "name": "nudge",
- "version": "1.4.0",
+ "version": "1.5.0",
  "description": "A reminder that sits on top of your screen until you deal with it",
  "main": "app/main.js",
  "scripts": {
-  "build": "esbuild src/renderer.js --bundle --minify --outfile=app/renderer.js && esbuild src/main.js --bundle --platform=node --external:electron --outfile=app/main.js && esbuild src/ears.js --bundle --platform=node --external:sherpa-onnx-node --outfile=app/ears.js && esbuild src/wake.js --bundle --platform=node --external:sherpa-onnx-node --outfile=app/wake.js",
+  "build": "esbuild src/renderer.js --bundle --minify --outfile=app/renderer.js && esbuild src/main.js --bundle --platform=node --external:electron --external:electron-updater --outfile=app/main.js && esbuild src/ears.js --bundle --platform=node --external:sherpa-onnx-node --outfile=app/ears.js && esbuild src/wake.js --bundle --platform=node --external:sherpa-onnx-node --outfile=app/wake.js",
   "start": "npm run build && electron .",
-  "dist": "npm run build && electron-builder --win nsis --x64"
+  "dist": "npm run build && electron-builder --win nsis --x64 --publish never"
  },
  "keywords": [],
  "author": "Michael",
@@ -20,7 +20,7 @@
   "esbuild": "^0.28.2",
   "playwright-core": "^1.66.1"
  },
- "productName": "Nudge",
+ "productName": "Guru",
  "private": true,
  "build": {
   "appId": "com.michael.nudge",
@@ -39,11 +39,16 @@
   "nsis": {
    "oneClick": true,
    "perMachine": false,
-   "artifactName": "Nudge Setup.exe",
+   "artifactName": "Guru-Setup.exe",
    "createDesktopShortcut": true,
-   "runAfterFinish": true
+   "runAfterFinish": true,
+   "include": "build/installer.nsh"
   },
-  "publish": null,
+  "publish": {
+   "provider": "github",
+   "owner": "AnyaraluMichael",
+   "repo": "Nudge"
+  },
   "asarUnpack": [
    "node_modules/sherpa-onnx*/**",
    "app/ears.js",
@@ -57,6 +62,7 @@
   ]
  },
  "dependencies": {
+  "electron-updater": "^6.8.11",
   "sherpa-onnx-node": "2.0.4"
  }
 }

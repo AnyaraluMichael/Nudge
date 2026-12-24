@@ -36,7 +36,7 @@ function normalise(s) {
   return s.replace(/\s+/g, ' ').trim();
 }
 
-const LEAD = /^(?:(?:okay|ok|so|um+|uh+|erm|hey|hi|nudge|alright|right|and|also|then|well|please|yeah|yes)\b[,.]?\s*)+/i;
+const LEAD = /^(?:(?:okay|ok|so|um+|uh+|erm|hey|hi|guru|nudge|alright|right|and|also|then|well|please|yeah|yes)\b[,.]?\s*)+/i;
 const ASK = /^(?:(?:can|could|would) you\s+)?(?:(?:i\s+)?(?:want|need|would like|'d like)\s+(?:you\s+)?to\s+)?(?:please\s+)?(?:(?:set|add|create|make)\s+(?:me\s+)?a\s+(?:reminder|task)\b|(?:remind|tell|nudge|ping|alert)\s+me\b|don'?t\s+(?:let me\s+)?forget\b|(?:i|we)(?:'ve| have)?\s+(?:need|have|got|must|should)\b(?=\s+to\b)|i must\b|i should\b)\s*(?:to\b\s*)?/i;
 function strip(s) { let p; do { p = s; s = s.replace(LEAD, '').replace(ASK, ''); } while (s !== p); return s.trim(); }
 
@@ -54,4 +54,22 @@ function split(text, hasTime) {
   const junk = /^(?:thanks?(?: you)?|okay|ok|bye|that'?s (?:all|it)|yes|no|you|hmm+|um+|uh+|so)?$/i;
   return out.map((x) => x.trim().replace(/[.!?;,\s]+$/, '')).filter((x) => !junk.test(x.trim()) && /[a-z]{2,}/i.test(x));
 }
-module.exports = { normalise, strip, split };
+// People wrap the task in talk: "What I want you to do for me is set a reminder to call the man". Speech-to-text also
+// garbles "set a reminder" ("set your mind up", "set remainder"). Find the last wrapper near the start and keep what follows.
+const FRAMES = [
+  /^.{0,90}?\b(?:remind(?:er|ers|ed|s)?|remainder|re-?mind(?: ?her)?|set (?:me |you |your |a |my |the )*mind(?:er)?(?: up)?|mind up)\b(?:\s+(?:me|for me|for myself|up|please|again|okay|ok|now|just))*[\s,]*(?:\s(?:to|about|that|of|when|so (?:that )?i (?:can|don'?t forget to))\b|(?=\s(?:in|at|by|on|tomorrow|today|tonight|every)\b))\s*/i,
+  /^.{0,60}?\b(?:(?:what|all|the thing|something|one thing) (?:that )?i(?:'d| would)? (?:want|need|like)|i(?:'d| would)?(?: just| also| really)? (?:want|need|like)) (?:you |guru |nudge )?to (?:do|remember|help me)?(?: (?:with|for me|for|is|today|now|right now|remember|just|this))*[\s,]*(?:is |was )?(?:to |that )?/i,
+  /^(?:(?:please |just |also |can you |could you )*(?:help me|make sure|ensure|note(?: down)?|(?:put|write)(?: it| this| that)? down|add a (?:task|reminder|note)|keep in mind|remember))(?: (?:that|to|for me|i|me|this))*[\s,:]+/i,
+  /^(?:i(?:'m| am) (?:supposed|meant|going|trying|planning) to|i(?:'ve| have)? got to|i gotta|i(?:'ll| will) (?:have|need) to|i(?: also| just)? (?:have|need|want|must|should)(?: to)?(?= (?!a |an |some |no )\w)|(?:the|my) (?:task|assignment|plan|thing)(?: today)? is to|let me|let'?s)\s+/i,
+  /^(?:i(?:'ve| have)(?: got)?|there(?:'s| is)|i got) (?:a|an|my|the|some)\s+(?=(?:\w+ ){0,3}(?:meeting|call|appointment|class|exam|test|interview|deadline|presentation|lecture|flight|event|session|assignment|review|lunch|dinner|party|date|standup|stand-up)\b)/i,
+];
+function unwrap(s) { // returns { head, task }
+  let head = '', task = s.trim().replace(/^(?:that|to|about)\s+(?=\S)/i, '');
+  for (let i = 0; i < 6; i++) {
+    let hit = null; for (const f of FRAMES) { const m = task.match(f); if (m && m[0].length && /[a-z]{2,}/i.test(task.slice(m[0].length))) { hit = m[0]; break; } }
+    if (!hit) break; head += ' ' + hit; task = task.slice(hit.length).trim();
+  }
+  return { head: head.trim(), task };
+}
+const polish = (t) => { let p; do { p = t; t = t.replace(/[\s,]+(?:for me|please|thanks|thank you|okay|ok|alright|you know|do you get|right|guru|nudge|as well|too)$/i, '').replace(/^(?:for me|please|just|also|then|okay|ok|so|like|you know|do|i can|i should|i need to|i have to|to)[\s,]+(?=\S)/i, ''); } while (p !== t); return t; };
+module.exports = { normalise, strip, split, unwrap, polish };

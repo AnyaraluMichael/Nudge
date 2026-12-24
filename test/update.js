@@ -1,0 +1,12 @@
+// Installs an over-the-air update the way a person would: wait for the card, press Update now, check the new version is there.
+const { _electron } = require('playwright-core'), fs = require('fs'), path = require('path'), os = require('os'), http = require('http'), { execSync } = require('child_process');
+const wait = (n) => new Promise((r) => setTimeout(r, n)), exe = process.argv[2], dir = path.resolve(process.argv[3]);
+const version = () => execSync(`powershell -c "(Get-Item '${exe}').VersionInfo.ProductVersion"`).toString().trim();
+(async () => {
+  let sent = 0; http.createServer((q, r) => { const f = path.join(dir, path.basename(decodeURIComponent(q.url.split('?')[0]))); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } const size = fs.statSync(f).size, m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || ''); const a = m ? +m[1] : 0, b = m && m[2] ? +m[2] : size - 1; sent += b - a + 1; r.writeHead(m ? 206 : 200, { 'content-length': b - a + 1, 'accept-ranges': 'bytes', ...(m ? { 'content-range': `bytes ${a}-${b}/${size}` } : {}) }); fs.createReadStream(f, { start: a, end: b }).pipe(r); }).listen(8137);
+  fs.writeFileSync(path.join(path.dirname(exe), 'resources', 'app-update.yml'), 'provider: generic\nurl: http://127.0.0.1:8137/\nupdaterCacheDirName: nudge-updater\n');
+  console.log('before', version()); const a = await _electron.launch({ executablePath: exe, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] }); a.process().stderr.on('data', (d) => /update/.test(d) && console.log(String(d).slice(0, 300)));
+  const p = await a.firstWindow(); await p.waitForFunction(() => document.getElementById('hHead').textContent === 'Update ready' && document.getElementById('island').dataset.mode === 'heard', null, { timeout: 240000 }); console.log('card:', (await p.evaluate(() => document.getElementById('heard').innerText)).replace(/\n+/g, ' / '), '| downloaded', Math.round(sent / 1e6), 'MB');
+  await p.click('#hMore').catch(() => {}); for (let i = 0; i < 60; i++) { await wait(3000); let v = ''; try { v = version(); } catch {} if (v.startsWith('9.9.9')) { await wait(6000); const up = /guru\.exe/i.test(execSync('tasklist').toString()); console.log('after', v, '| reopened itself:', up, '| reminder kept:', fs.readFileSync(path.join(process.env.APPDATA, 'Nudge', 'reminders.json'), 'utf8').includes('Keep me')); process.exit(up ? 0 : 1); } }
+  console.log('never updated', version()); process.exit(1);
+})().catch((e) => { console.error(e); process.exit(1); });

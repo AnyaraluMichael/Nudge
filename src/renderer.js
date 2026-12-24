@@ -155,7 +155,7 @@ $('list').addEventListener('pointerdown', (e) => {
 /* ---------- talk to it ---------- */
 const BARS = 22; $('bars').innerHTML = '<i></i>'.repeat(BARS); const bars = [...$('bars').children];
 let levels = new Array(BARS).fill(0), heardT;
-/* one microphone, shared by "Hey Nudge" and dictation */
+/* one microphone, shared by "Hey Guru" and dictation */
 let mic = null, micOpening = null; const RING = 20, recent = [];
 async function openMic() {
   if (mic) return mic; if (micOpening) return micOpening;
@@ -168,13 +168,17 @@ async function openMic() {
     } catch (e) { stream?.getTracks().forEach((t) => t.stop()); throw e; } finally { micOpening = null; }
   })();
 }
+/* say so when "Hey Guru" can't work, instead of failing quietly */
+let micBad = '', peak = 0, peakAt = Date.now();
+function micState(problem) { if (problem === micBad) return; micBad = problem; const b = $('pillMic'); b.classList.toggle('bad', !!problem); b.title = problem || 'Speak'; nudge.send('mic', problem); }
 function closeMic() { const m = mic; mic = null; recent.length = 0; m?.stream.getTracks().forEach((t) => t.stop()); m?.ctx.close(); }
 async function armWake() { // keep listening for the phrase, quietly retry if there is no microphone
-  if (!S.settings.wake) { if (!voice) closeMic(); return; } try { await openMic(); if (!S.settings.wake && !voice) closeMic(); } catch {}
+  if (!S.settings.wake) { micState(''); if (!voice) closeMic(); return; } try { await openMic(); peak = 0; peakAt = Date.now(); micState(''); if (!S.settings.wake && !voice) closeMic(); } catch (e) { micState(e.name === 'NotFoundError' ? 'No microphone found' : 'Windows is blocking the microphone'); }
 }
 navigator.mediaDevices.addEventListener('devicechange', () => { if (!voice) { closeMic(); setTimeout(armWake, 800); } }); setInterval(() => { if (!mic) armWake(); }, 60000);
 function onAudio(data) {
   recent.push(data); if (recent.length > RING) recent.shift();
+  for (const x of data) if (x > peak) peak = x; if (peak > 1e-4) { micState(''); if (Date.now() - peakAt > 10000) { peak = 0; peakAt = Date.now(); } } else if (Date.now() - peakAt > 10000) micState('The microphone is silent. Is it muted?');
   const v = voice; if (!v) { if (S.settings.wake) nudge.send('wakeAudio', data); return; }
   if (v.stage !== 'listen') return; nudge.send('audio', data);
   let e = 0; for (const x of data) e += x * x; levels.push(Math.min(1, Math.sqrt(e / data.length) * 5)); levels.shift();
@@ -205,9 +209,15 @@ function showHeard(head, items, undoable, settings, say = '', ask = null) {
   $('hHead').textContent = head; $('hList').innerHTML = items; $('hUndo').hidden = !undoable && !ask; $('hUndo').textContent = ask ? 'No' : 'Undo'; $('hMore').lastElementChild.textContent = ask ? 'Yes, do it' : settings ? 'Open microphone settings' : /^(?:Didn|Can)/.test(head) ? 'Try again' : 'Say more'; $('hMore').firstElementChild.style.display = settings || ask ? 'none' : '';
   draw(); clearTimeout(heardT); heardT = setTimeout(closeHeard, ask ? 60000 : Math.max(7000, say.length * 75 + 3000));
 }
+let newer = '';
+function offerUpdate() { // waits for a quiet moment
+  if (!newer || voice || heard || linking || open || ringing().length) return; const v = newer; newer = '';
+  showHeard('Update ready', '', false, false, `Guru ${v} has downloaded. Updating takes a few seconds and keeps everything.`, ['x']); heard.update = true; $('hUndo').textContent = 'Later'; $('hMore').lastElementChild.textContent = 'Update now'; layout();
+}
+setInterval(offerUpdate, 5000);
 function closeHeard() { if (!heard) return; if ($('heard').matches(':hover') && Date.now() - heard.t0 < 20000) { heardT = setTimeout(closeHeard, 2000); return; } heard = null; nudge.send('voice', 'idle'); draw(); }
 const fail = (msg, settings) => { nudge.send('voice', 'cancel'); showHeard(settings || msg.startsWith('No') ? 'Can’t hear you' : 'Didn’t catch that', `<li class="plain">${esc(msg)}</li>`, false, settings); };
-const CALL = /^\W*(?:(?:hey|hay|hi|he|a|okay|ok|and|they)\W+)?(?:k?nudge[ds]?|nadge|notch|nutch|natch|nach|nage|judge)\b\W*/i;
+const CALL = /^\W*(?:(?:hey|hay|hi|he|a|okay|ok|and|they)\W+)?(?:guru|gurus|gooroo|gooru|guroo|goru|garou|guru's|kuru|guroo|gurru)\b\W*/i;
 let confirming = false; const DOING = /^(?:open|launch|find|move|copy|rename|delete|create|make|write|turn|play|pause|lock|mute|look|search|read)\b/i;
 const QUESTION = /^(?:what|which|how|when|who|where|why|should|do i|am i|is there|show|list|read|tell me|explain|can you|could you|who's|what's|how's)\b/i;
 const line = (kind, p) => `<li>${kind ? `<i>${kind}</i>` : ''}<b>${esc(p.title)}</b><span class="${p.due ? '' : 'plain'}">${kind === 'Done' || kind === 'Removed' ? '' : p.due ? when(p.due) + (p.repeat ? ' · ' + rep(p.repeat) : '') : 'No time, stays until you tick it off'}</span></li>`;
@@ -216,7 +226,7 @@ function saveHere(text, note = '') { // no Claude: file it with the built-in rul
   nudge.send('addMany', list); showHeard(list.length === 1 ? 'Got it' : `Got it, ${list.length} reminders`, list.map((p) => line('', p)).join(''), true, false, note); glad(); pop();
 }
 function onText(text) {
-  const v = voice; if (!v) return; if (v.woken) { const called = CALL.test(text); text = text.replace(CALL, ''); if (!called && !/\b(?:remind|remember|forget|nudge|add|buy|call|send)\b/i.test(text) && !QUESTION.test(text) && !DOING.test(text) && !parseMany(text).some((p) => p.due)) text = ''; } // overheard, not meant for me
+  const v = voice; if (!v) return; if (v.woken) { const called = CALL.test(text); text = text.replace(CALL, ''); if (!called && !/\b(?:remind|remember|forget|guru|add|buy|call|send)\b/i.test(text) && !QUESTION.test(text) && !DOING.test(text) && !parseMany(text).some((p) => p.due)) text = ''; } // overheard, not meant for me
   if (!/[a-z0-9]{2}/i.test(text)) { if (!v.woken) return fail('Say it again, a little closer to the microphone.'); release(); voice = null; nudge.send('voice', 'idle'); return draw(); }
   v.stage = 'think'; v.text = text; $('vText').textContent = 'Thinking'; $('voice').classList.add('thinking'); nudge.send('think', text);
   setTimeout(() => { if (voice === v) $('vText').textContent = 'Still on it'; }, 9000);
@@ -227,7 +237,7 @@ function onThought(x) {
   if (x.error) return QUESTION.test(had.text) || DOING.test(had.text) ? showHeard('No answer this time', '', false, false, x.error) : saveHere(had.text, x.error + ' I saved this without it.');
   const N = { add: 'Added', update: 'Changed', done: 'Done', delete: 'Removed' }, c = x.changes || [], did = x.did || [], ask = x.ask, only = c.length && !did.length && c.every((y) => y.action === 'add');
   const few = (l) => l.slice(0, 6).map((t) => `<li><b>${esc(t)}</b></li>`).join('') + (l.length > 6 ? `<li class="plain">and ${l.length - 6} more</li>` : '');
-  showHeard(ask ? (ask.length === 1 ? 'Shall I?' : `Shall I? ${ask.length} steps`) : only ? (c.length === 1 ? 'Got it' : `Got it, ${c.length} reminders`) : did.length && !c.length && !x.undo ? 'On it' : c.length || did.length ? 'Done' : 'Nudge',
+  showHeard(ask ? (ask.length === 1 ? 'Shall I?' : `Shall I? ${ask.length} steps`) : only ? (c.length === 1 ? 'Got it' : `Got it, ${c.length} reminders`) : did.length && !c.length && !x.undo ? 'On it' : c.length || did.length ? 'Done' : 'Guru',
     c.map((y) => line(only ? '' : N[y.action], y)).join('') + few(did) + (ask ? few(ask) : ''), (c.length > 0 && !ask) || !!x.undo, false, x.reply || (c.length || did.length || ask ? '' : 'Nothing to change there.'), ask);
   if (c.length || did.length) { glad(); pop(); }
 }
@@ -237,10 +247,10 @@ function setLink(v) { linking = v; open = false; $('lKey').value = ''; linkBusy(
 $('lForm').onsubmit = (e) => { e.preventDefault(); $('lGo').click(); }; $('lClose').onclick = () => setLink(false); $('lGet').onclick = () => nudge.send('getKey'); $('lCode').onclick = () => nudge.send('getCode');
 $('lPlan').onclick = () => { linkBusy(true, 'Checking with Claude Code'); nudge.send('usePlan'); };
 $('lGo').onclick = () => { const k = $('lKey').value.trim(); if (!k) return $('lKey').focus(); linkBusy(true, 'Checking with Claude'); nudge.send('connect', k); };
-function onConnected(err) { if (err) return linkBusy(false, err); setLink(false); showHeard('Claude is connected', '', false, false, `${S.brain === 'plan' ? 'Using your Claude plan. ' : ''}Try “${S.settings.wake ? 'Hey Nudge, ' : ''}what did I download this week?”`); glad(); pop(); }
+function onConnected(err) { if (err) return linkBusy(false, err); setLink(false); showHeard('Claude is connected', '', false, false, `${S.brain === 'plan' ? 'Using your Claude plan. ' : ''}Try “${S.settings.wake ? 'Hey Guru, ' : ''}what did I download this week?”`); glad(); pop(); }
 $('pillMic').onclick = $('mic').onclick = () => startVoice(); $('vStop').onclick = () => stopVoice(); $('vCancel').onclick = () => stopVoice(true);
-$('hUndo').onclick = () => { nudge.send(heard?.ask ? 'no' : 'undo'); heard = null; nudge.send('voice', 'idle'); draw(); };
-$('hMore').onclick = () => { if (heard?.ask) { confirming = true; heard.ask = false; $('hMore').lastElementChild.textContent = 'Doing it'; return nudge.send('yes'); } if (heard?.settings) { nudge.send('micSettings'); heard = null; nudge.send('voice', 'idle'); draw(); } else startVoice(); };
+$('hUndo').onclick = () => { nudge.send(heard?.update ? 'mic' : heard?.ask ? 'no' : 'undo', heard?.update ? micBad : undefined); heard = null; nudge.send('voice', 'idle'); draw(); };
+$('hMore').onclick = () => { if (heard?.update) { heard.ask = false; $('hMore').lastElementChild.textContent = 'Updating'; return nudge.send('applyUpdate'); } if (heard?.ask) { confirming = true; heard.ask = false; $('hMore').lastElementChild.textContent = 'Doing it'; return nudge.send('yes'); } if (heard?.settings) { nudge.send('micSettings'); heard = null; nudge.send('voice', 'idle'); draw(); } else startVoice(); };
 
 /* ---------- drag anywhere that isn't a control ---------- */
 let d = null;
@@ -257,6 +267,8 @@ nudge.on((type, x) => {
   if (type === 'state') { const w = S.settings.wake; S = x; draw(); if (w !== x.settings.wake) armWake(); }
   else if (type === 'thought') onThought(x);
   else if (type === 'link') setLink(true);
+  else if (type === 'update') { newer = x.v; offerUpdate(); }
+  else if (type === 'note') { if (x && !voice) showHeard(x[0], '', false, false, x[1]); }
   else if (type === 'connected') onConnected(x);
   else if (type === 'rearm') { if (!voice) { closeMic(); armWake(); } }
   else if (type === 'ring') { S = x; clearTimeout(heardT); heard = null; if (open && !input.value.trim()) setOpen(false); draw(); ring(); }

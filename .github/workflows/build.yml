@@ -1,4 +1,4 @@
-name: Build Nudge
+name: Build Guru
 on: { push: { branches: [main] }, workflow_dispatch: {} }
 permissions: { contents: write }
 jobs:
@@ -19,12 +19,28 @@ jobs:
           for p in encoder decoder joiner; do cp $K/$p-epoch-12-avg-2-chunk-16-left-64.int8.onnx voice/wake/$p.onnx; done; cp $K/tokens.txt voice/wake/ && cp src/wake-words.txt voice/wake/keywords.txt && rm -rf $K
       - run: npm ci && node node_modules/electron/install.js
       - run: node test/speech.js && npm run build && npx electron test/hands.js && npm run dist
-      - name: Install it and speak to it, like a person would
+      - name: Install over an old copy that is still running
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          cp "dist/Nudge Setup.exe" setup.exe && powershell -c "Start-Process ./setup.exe -ArgumentList '/S' -Wait"
-          sleep 8; taskkill //F //IM Nudge.exe || true; sleep 2
+          gh release download v1.1.0 -p '*.exe' -O old.exe && powershell -c "Start-Process ./old.exe -ArgumentList '/S' -Wait"; sleep 3
+          D="$(cygpath "$LOCALAPPDATA")/Programs/nudge"; A="$(cygpath "$APPDATA")/Nudge"; mkdir -p "$A"
+          echo '{"tasks":[{"id":"keep","title":"Keep me","text":"Keep me","due":4102444800000,"repeat":null,"snooze":null,"ringing":false,"touched":1}],"settings":{"color":"Coral","startup":true}}' > "$A/reminders.json"
+          powershell -c "Start-Process '$(cygpath -w "$D/Nudge.exe")'"; sleep 8; tasklist | grep -i nudge.exe || { echo "old one not running"; exit 1; }
+          cp "dist/Guru-Setup.exe" setup.exe && powershell -c "Start-Process ./setup.exe -ArgumentList '/S' -Wait"; sleep 3
+          ! tasklist | grep -i nudge.exe; find "$(cygpath "$LOCALAPPDATA")/Programs" -maxdepth 2 -iname '*.exe'; find "$(cygpath "$APPDATA")/Microsoft/Windows/Start Menu" "$(cygpath "$USERPROFILE")/Desktop" -iname 'nudge*' -o -iname 'guru*'
+          G="$(find "$(cygpath "$LOCALAPPDATA")/Programs" -maxdepth 2 -iname 'Guru.exe')"; echo "GURU=$(cygpath -m "$G")" >> $GITHUB_ENV
+          powershell -c "Start-Process '$(cygpath -w "$G")'"; sleep 10; tasklist | grep -i guru.exe; grep -q "Keep me" "$A/reminders.json" && grep -q '"look": "mark"' "$A/reminders.json" || echo "settings not rewritten yet"
+          grep "Keep me" "$A/reminders.json"; reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' || true
+          taskkill //F //IM Guru.exe; sleep 2
+      - name: Speak to it, like a person would
+        run: |
           npm install -g @anthropic-ai/claude-code@latest && claude --version
-          node test/windows.js "$(cygpath -m "$LOCALAPPDATA")/Programs/nudge/Nudge.exe"
+          node test/windows.js "$GURU"
+      - name: Update itself over the air
+        run: |
+          mkdir -p keep && mv dist/Guru-Setup.exe dist/Guru-Setup.exe.blockmap dist/latest.yml keep/
+          npx electron-builder --win nsis --x64 --publish never -c.extraMetadata.version=9.9.9 -c.directories.output=next -c.compression=store
+          node test/update.js "$GURU" next; taskkill //F //IM Guru.exe || true
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screenshots, path: shots/*.png, if-no-files-found: ignore }
@@ -33,4 +49,4 @@ jobs:
         run: |
           V=v$(node -p "require('./package.json').version")
           gh release delete "$V" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$V" "dist/Nudge Setup.exe" --target "$GITHUB_SHA" --title "Nudge $V" --notes "Download Nudge Setup.exe and open it."
+          gh release create "$V" keep/Guru-Setup.exe keep/Guru-Setup.exe.blockmap keep/latest.yml --target "$GITHUB_SHA" --title "Guru $V" --latest --notes "Download Guru-Setup.exe and open it. After this, Guru updates itself."

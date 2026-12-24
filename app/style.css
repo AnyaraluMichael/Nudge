@@ -91,3 +91,5 @@ h2{padding:2px 4px 0 80px;font-size:20px;line-height:26px;letter-spacing:-.5px;f
 .instant,.instant *{transition:none!important}
 @media(hover:hover){.talk:hover{background:#3a3a40}#mic:hover,#vStop:hover{background:#e6e6e8}#sort button:hover,#aAll:hover{color:#fff}.icon:hover{background:var(--fill);color:#fff}.chip:hover{background:var(--fill2)}#list li:not(.empty):hover{background:#141416}#list li:hover .del{opacity:1}.check:hover{box-shadow:inset 0 0 0 1.800px #fff}.check:hover svg{opacity:1}.btn:not(.main):hover{background:#36363b}.btn.main:hover{background:#e6e6e8}}
 @media(prefers-reduced-motion:reduce){#island,#avatar,#island[data-mode=pill],[data-mode=pill] #avatar{transition:none}#ring,#clap,.open,#bars i{animation:none!important}}
+
+.talk.bad{color:var(--skin);position:relative}.talk.bad::after{content:'';position:absolute;right:1px;top:1px;width:8px;height:8px;border-radius:50%;background:#ff6b5e;box-shadow:0 0 0 2px #000}

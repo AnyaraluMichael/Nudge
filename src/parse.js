@@ -46,9 +46,15 @@ const tidy = (s) => {
   return s ? s[0].toUpperCase() + s.slice(1) : '';
 };
 
+function framed(text, nowMs) { // drop the talk around the task, but keep a time that was said inside it: "at 12 I want you to remind me to..."
+  const { head, task } = speech.unwrap(text); if (!head) return text;
+  const h = ' ' + speech.normalise(head.replace(/\s+(?=(?:please|i|can|could|set|remind|guru|what|make|help)\b)/gi, ', ')) + ' ', times = chrono.casual.parse(h, new Date(nowMs), { forwardDate: true }).map((r) => r.text).filter((x) => !/^(?:now|second|may|for .*)$/i.test(x)), every = h.match(/\b(?:every|each) (?:\w+)\b/i);
+  return [task, ...(every ? [every[0]] : []), ...times.map((x) => (/^\d/.test(x) ? 'at ' + x : x))].join(' ');
+}
+
 function parse(text, nowMs = Date.now()) {
   const now = new Date(nowMs);
-  let s = ' ' + speech.normalise(speech.strip(text.trim())).replace(/[.!]+$/, '') + ' ';
+  let s = ' ' + speech.normalise(framed(speech.strip(text.trim()), nowMs)).replace(/[.!]+$/, '') + ' ';
   const rep = takeRepeat(s); s = rep.s; const repeat = rep.r;
   s = s.replace(new RegExp(`\\b(?:on\\s+)?(?:next week\\s+(?:on\\s+)?(${wd})|(${wd})\\s+next week)\\b`, 'i'), (_, a, b) => { // the one in next calendar week
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate()), n = WD[(a || b).toLowerCase().slice(0, 3)];
@@ -109,7 +115,7 @@ function parse(text, nowMs = Date.now()) {
     if (repeat.days) { const d = new Date(due); while (!repeat.days.includes(d.getDay())) d.setDate(d.getDate() + 1); due = d.getTime(); }
     if (repeat.unit === 'month') repeat.dom = new Date(due).getDate();
   }
-  return { title: tidy(s) || 'Reminder', due, repeat };
+  return { title: tidy(speech.polish(tidy(s))) || 'Reminder', due, repeat };
 }
 function parseMany(text, now = Date.now()) {
   const list = speech.split(text, (x) => { const p = parse(x, now); return !!p.due; });

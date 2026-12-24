@@ -1,4 +1,4 @@
-// What Nudge can do on the laptop. Opening things is instant. Anything that changes a file is described first and only runs after a yes.
+// What Guru can do on the laptop. Opening things is instant. Anything that changes a file is described first and only runs after a yes.
 const { app, shell } = require('electron'), fs = require('fs'), path = require('path'), { spawn, execFile } = require('child_process');
 const WIN = process.platform === 'win32';
 const run = (exe, args, ms = 20000) => new Promise((ok) => execFile(exe, args, { windowsHide: true, timeout: ms, maxBuffer: 2e7, encoding: 'utf8' }, (e, out) => ok(e ? '' : out)));
