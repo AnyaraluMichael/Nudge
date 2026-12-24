@@ -15,18 +15,8 @@ async function transcribe() {
   for (let k = 1; k < ends.length; k++) { if (k < cuts.length && done[k] != null) { text += ' ' + done[k]; continue; } const t = await words(all.slice(ends[k - 1], ends[k])); if (mine !== take) return ''; if (k < cuts.length) done[k] = t; text += ' ' + t; }
   return fix(text);
 }
-/* seconds of quiet before it's taken as finished */
-function patience(t) {
-  const s = t.replace(/^\W*(?:hey|hay)\W+[\w']+\W*/i, '').replace(/^\W*(?:michael|guru)\W*$/i, '').trim(); if (!/[a-z0-9]{2}/i.test(s)) return 5; // only the name so far
-  if (/(?:,|\b(?:and|also|then|to|the|a|an|at|by|on|in|for|with|my|of|or|about|that|because|so|is|remind me|um|uh))\W*$/i.test(s) && !/\b(?:turn|log|come|go)\b/i.test(s)) return 2.4; // mid-sentence
-  return /^(?:open|launch|play|pause|mute|lock|turn|what(?:'s| is)? the time|what time|yes|no)\b/i.test(s) ? .55 : 1;
-}
-reset();
-process.parentPort.on('message', ({ data: m }) => {
-  try {
-    if (m.type === 'start') { reset(); for (const x of m.before || []) { bufs.push(x); len += x.length; } say('hearing'); setTimeout(brain, 60); }
-    else if (m.type === 'audio') {
-      const x = m.samples; bufs.push(x); len += x.length;
+function hear(x) {
+  bufs.push(x); len += x.length;
       const j = new Float32Array(rest.length + x.length); j.set(rest); j.set(x, rest.length); let i = 0;
       for (; i + WIN <= j.length; i += WIN) {
         vad.acceptWaveform(j.slice(i, i + WIN)); while (!vad.isEmpty()) vad.pop();
@@ -39,6 +29,21 @@ process.parentPort.on('message', ({ data: m }) => {
         const e = early = { at: spoken, busy: true, need: 2.4 }; e.text = transcribe().then((t) => { e.busy = false; e.need = patience(t); return t; }, (x) => { e.busy = false; early = null; throw x; }); e.text.catch(() => {});
       }
       say('level', { spoken: spoken / RATE, quiet: quiet / RATE, need: early && spoken - early.at <= .12 * RATE ? early.need : 2.4 });
+}
+/* seconds of quiet before it's taken as finished */
+function patience(t) {
+  const s = t.replace(/^\W*(?:hey|hay)\W+[\w']+\W*/i, '').replace(/^\W*(?:michael|guru)\W*$/i, '').trim(); if (!/[a-z0-9]{2}/i.test(s)) return 5; // only the name so far
+  if (/(?:,|\b(?:and|also|then|to|the|a|an|at|by|on|in|for|with|my|of|or|about|that|because|so|is|remind me|um|uh))\W*$/i.test(s) && !/\b(?:turn|log|come|go)\b/i.test(s)) return 2.4; // mid-sentence
+  return /^(?:open|launch|play|pause|mute|lock|turn|what(?:'s| is)? the time|what time|yes|no)\b/i.test(s) ? .55 : 1;
+}
+reset();
+process.parentPort.on('message', ({ data: m }) => {
+  try {
+    if (m.type === 'start') { reset(); for (const x of m.before || []) hear(x); say('hearing'); setTimeout(brain, 60); } // what was said while waking up counts too
+    else if (m.type === 'ready') setTimeout(brain, 60);
+    else if (m.type === 'check') words(m.samples).then((text) => say('checked', { text }), () => say('checked', { text: '' }));
+    else if (m.type === 'audio') {
+      hear(m.samples);
     } else if (m.type === 'stop') {
       if (spoken < .2 * RATE) return say('text', { text: '' });
       const mine = take, t = early && spoken - early.at <= .12 * RATE ? early.text : transcribe();

@@ -156,9 +156,9 @@ $('list').addEventListener('pointerdown', (e) => {
 const BARS = 22; $('bars').innerHTML = '<i></i>'.repeat(BARS); const bars = [...$('bars').children];
 let levels = new Array(BARS).fill(0), heardT;
 /* one microphone, shared by "Hey Guru" and dictation */
-let mic = null, micOpening = null; const RING = 20, recent = [];
+let mic = null, micOpening = null; const RING = 36, recent = [];
 async function openMic() {
-  if (mic) return mic; if (micOpening) return micOpening;
+  heardAt = Date.now(); if (mic) return mic; if (micOpening) return micOpening;
   return micOpening = (async () => {
     let stream; try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
@@ -176,7 +176,10 @@ async function armWake() { // keep listening for the phrase, quietly retry if th
   if (!S.settings.wake) { micState(''); if (!voice) closeMic(); return; } try { await openMic(); peak = 0; peakAt = Date.now(); micState(''); if (!S.settings.wake && !voice) closeMic(); } catch (e) { micState(e.name === 'NotFoundError' ? 'No microphone found' : 'Windows is blocking the microphone'); }
 }
 navigator.mediaDevices.addEventListener('devicechange', () => { if (!voice) { closeMic(); setTimeout(armWake, 800); } }); setInterval(() => { if (!mic) armWake(); }, 60000);
+let heardAt = Date.now();
+setInterval(() => { if (mic && !micOpening && Date.now() - heardAt > 6000) { heardAt = Date.now(); if (voice?.stage === 'listen') return; closeMic(); armWake(); } }, 3000); // sound stopped arriving (sleep, another app, a new headset): reconnect
 function onAudio(data) {
+  heardAt = Date.now();
   recent.push(data); if (recent.length > RING) recent.shift();
   for (const x of data) if (x > peak) peak = x; if (peak > 1e-4) { micState(''); if (Date.now() - peakAt > 10000) { peak = 0; peakAt = Date.now(); } } else if (Date.now() - peakAt > 10000) micState('The microphone is silent. Is it muted?');
   const v = voice; if (!v) { if (S.settings.wake) nudge.send('wakeAudio', data); return; }
@@ -217,6 +220,7 @@ function offerUpdate() { // waits for a quiet moment
 setInterval(offerUpdate, 5000);
 function closeHeard() { if (!heard) return; if ($('heard').matches(':hover') && Date.now() - heard.t0 < 20000) { heardT = setTimeout(closeHeard, 2000); return; } heard = null; nudge.send('voice', 'idle'); draw(); }
 const fail = (msg, settings) => { nudge.send('voice', 'cancel'); showHeard(settings || msg.startsWith('No') ? 'Can’t hear you' : 'Didn’t catch that', `<li class="plain">${esc(msg)}</li>`, false, settings); };
+const CALLED = /^\W*(?:(?:hey|hay|hi|he|eh|a|okay|ok|and)\W+)?(?:mich\w*|mi[ck][ae]\w+|mi[ck]\w*l|mike|maik\w+|myk\w+|my ?(?:kel|kal|cal|call|kill|cole|coal)|g[ouae]\w{0,2}r\w{1,3}|kuru|juru)\b/i; // was it really my name?
 const CALL = /^\W*(?:(?:hey|hay)\W+(?!remind|what|open|call|can|set|i\b)[\w']+|(?:(?:hi|he|a|okay|ok|and|they)\W+)?(?:mich(?:ae|ea|e)l(?:'?s)?|mikael|mikel|mike|guru'?s?|gooroo|gooru|guroo|goru|garou|kuru|gurru|juru))\b\W*/i;
 let confirming = false; const DOING = /^(?:open|launch|find|move|copy|rename|delete|create|make|write|turn|play|pause|lock|mute|look|search|read)\b/i;
 const QUESTION = /^(?:what|which|how|when|who|where|why|should|do i|am i|is there|show|list|read|tell me|explain|can you|could you|who's|what's|how's)\b/i;
@@ -226,7 +230,7 @@ function saveHere(text, note = '') { // no Claude: file it with the built-in rul
   nudge.send('addMany', list); showHeard(list.length === 1 ? 'Got it' : `Got it, ${list.length} reminders`, list.map((p) => line('', p)).join(''), true, false, note); glad(); pop();
 }
 function onText(text) {
-  const v = voice; if (!v) return; if (v.woken) { const called = CALL.test(text); text = text.replace(CALL, ''); if (!called && !/\b(?:remind|remember|forget|guru|add|buy|call|send)\b/i.test(text) && !QUESTION.test(text) && !DOING.test(text) && !parseMany(text).some((p) => p.due)) text = ''; } // overheard, not meant for me
+  const v = voice; if (!v) return; if (v.woken) { const called = CALLED.test(text); text = text.replace(CALL, ''); if (!called && !/\b(?:remind|remember|forget|guru|add|buy|call|send)\b/i.test(text) && !QUESTION.test(text) && !DOING.test(text) && !parseMany(text).some((p) => p.due)) text = ''; } // overheard, not meant for me
   if (!/[a-z0-9]{2}/i.test(text)) { if (!v.woken) return fail('Say it again, a little closer to the microphone.'); release(); voice = null; nudge.send('voice', 'idle'); return draw(); }
   v.stage = 'think'; v.text = text; $('vText').textContent = 'Thinking'; $('voice').classList.add('thinking'); nudge.send('think', text);
   setTimeout(() => { if (voice === v) $('vText').textContent = 'Still on it'; }, 9000);

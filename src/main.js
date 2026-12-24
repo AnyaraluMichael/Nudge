@@ -134,19 +134,22 @@ function updates(ask) {
 /* ---------- speech engine: starts when you talk, leaves memory after 10 quiet minutes ---------- */
 let child = null, restT;
 function ears() {
-  clearTimeout(restT); restT = setTimeout(() => { const c = child; child = null; c?.kill(); }, 60 * MIN);
+  clearTimeout(restT); restT = setTimeout(() => { const c = child; child = null; c?.kill(); }, 60 * MIN); if (db.settings.wake) clearTimeout(restT);
   if (child) return child;
   const c = child = utilityProcess.fork(path.join(__dirname, 'ears.js'), [app.isPackaged ? path.join(process.resourcesPath, 'voice') : path.join(__dirname, '..', 'voice')], { serviceName: 'Guru speech' });
-  c.on('message', (m) => { if (m.type === 'text' || m.type === 'error') setTimeout(() => { talking = false; }, 1500); if (m.type === 'error') console.error('speech', m.message); tell(m.type === 'error' ? 'voiceError' : m.type, m); });
+  c.on('message', (m) => { if (m.type === 'checked') { if (NAMED[phrase().id].test(m.text)) woke(); return; } if (m.type === 'text' || m.type === 'error') setTimeout(() => { talking = false; }, 1500); if (m.type === 'error') console.error('speech', m.message); tell(m.type === 'error' ? 'voiceError' : m.type, m); });
   c.on('exit', () => { if (child === c) { child = null; talking = false; tell('voiceError'); } });
   return c;
 }
 
+const NAMED = { // how the name comes out when written down
+  'hey-michael': /\b(?:hey|hay|hi|he|eh|a|ay|aye)\W+(?:mich\w*|mi[ck][ae]\w+|mi[ck]\w*l|maik\w+|myk\w+|my ?(?:kel|kal|cal|call|kill|cole|coal))\b/i, michael: /\b(?:mich[ae]\w*|mikael|mikel|maikel|mykel)\b/i, 'hey-guru': /\b(?:hey|hay|hi|he|eh|a)\W+(?:g[ouae]\w{0,2}r\w{1,3}|kuru|juru)\b/i };
+const woke = () => { if (talking || !db.settings.wake) return; waker?.postMessage('reset'); show(); tell('talk', { woken: true }); };
 let waker = null;
 function wakeUp() {
   if (waker) return waker;
   const c = waker = utilityProcess.fork(path.join(__dirname, 'wake.js'), [app.isPackaged ? path.join(process.resourcesPath, 'voice') : path.join(__dirname, '..', 'voice'), db.settings.keen ? 'keen' : 'normal', phrase().id], { serviceName: 'Guru wake phrase' });
-  c.on('message', () => { if (!talking && db.settings.wake) { show(); tell('talk', { woken: true }); } }); c.on('exit', () => { if (waker === c) waker = null; }); return c;
+  c.on('message', (m) => { if (talking || !db.settings.wake) return; if (m.sure) woke(); else ears().postMessage({ type: 'check', samples: m.samples }); }); c.on('exit', () => { if (waker === c) waker = null; }); return c;
 }
 
 /* ---------- where the island sits ---------- */
@@ -265,7 +268,7 @@ app.whenReady().then(() => {
   tray.on('click', () => summon(true)); tray.on('right-click', () => tray.popUpContextMenu(menu()));
   for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => setTimeout(() => place(true), 300));
   powerMonitor.on('resume', () => { place(true); tick(); tell('rearm'); });
-  setTimeout(updates, 15000); setInterval(updates, 4 * 36e5); setTimeout(() => { hands.getApps().catch(() => {}); if (linked() === 'plan' && db.settings.files) hands.index(reach()); ears(); }, 4000); setInterval(tick, 1000); setInterval(() => win.isVisible() && !menuOpen && win.setAlwaysOnTop(true, 'screen-saver'), 15000); poll();
+  setTimeout(updates, 15000); setInterval(updates, 4 * 36e5); setTimeout(() => { hands.getApps().catch(() => {}); if (linked() === 'plan' && db.settings.files) hands.index(reach()); ears().postMessage({ type: db.settings.wake ? 'ready' : 'idle' }); }, 4000); setInterval(tick, 1000); setInterval(() => win.isVisible() && !menuOpen && win.setAlwaysOnTop(true, 'screen-saver'), 15000); poll();
 });
 ipcMain.on('nudge', (_e, type, x, more) => { if (Object.hasOwn(on, type)) on[type](x, more); });
 app.on('will-quit', () => globalShortcut.unregisterAll()); app.on('window-all-closed', () => {});
