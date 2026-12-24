@@ -217,7 +217,7 @@ function offerUpdate() { // waits for a quiet moment
 setInterval(offerUpdate, 5000);
 function closeHeard() { if (!heard) return; if ($('heard').matches(':hover') && Date.now() - heard.t0 < 20000) { heardT = setTimeout(closeHeard, 2000); return; } heard = null; nudge.send('voice', 'idle'); draw(); }
 const fail = (msg, settings) => { nudge.send('voice', 'cancel'); showHeard(settings || msg.startsWith('No') ? 'Can’t hear you' : 'Didn’t catch that', `<li class="plain">${esc(msg)}</li>`, false, settings); };
-const CALL = /^\W*(?:(?:hey|hay|hi|he|a|okay|ok|and|they)\W+)?(?:guru|gurus|gooroo|gooru|guroo|goru|garou|guru's|kuru|guroo|gurru)\b\W*/i;
+const CALL = /^\W*(?:(?:hey|hay)\W+(?!remind|what|open|call|can|set|i\b)[\w']+|(?:(?:hi|he|a|okay|ok|and|they)\W+)?(?:guru'?s?|gooroo|gooru|guroo|goru|garou|kuru|gurru|juru))\b\W*/i;
 let confirming = false; const DOING = /^(?:open|launch|find|move|copy|rename|delete|create|make|write|turn|play|pause|lock|mute|look|search|read)\b/i;
 const QUESTION = /^(?:what|which|how|when|who|where|why|should|do i|am i|is there|show|list|read|tell me|explain|can you|could you|who's|what's|how's)\b/i;
 const line = (kind, p) => `<li>${kind ? `<i>${kind}</i>` : ''}<b>${esc(p.title)}</b><span class="${p.due ? '' : 'plain'}">${kind === 'Done' || kind === 'Removed' ? '' : p.due ? when(p.due) + (p.repeat ? ' · ' + rep(p.repeat) : '') : 'No time, stays until you tick it off'}</span></li>`;

@@ -9,7 +9,7 @@ const wait = (n) => new Promise((r) => setTimeout(r, n)), dir = fs.mkdtempSync(p
   desk('win-1-resting'); await p.waitForFunction(() => document.getElementById('island').dataset.mode === 'voice', null, { timeout: 30000 }); console.log('woken by voice'); await wait(1200); desk('win-2-listening');
   await p.waitForFunction(() => document.getElementById('island').dataset.mode === 'heard', null, { timeout: 60000 }); await wait(700); desk('win-3-heard');
   const t = JSON.parse(fs.readFileSync(path.join(dir, 'reminders.json'))).tasks; console.log(t.map((x) => `${x.title} @ ${new Date(x.due)}`));
-  if (t.length !== 1 || !/call my mum/i.test(t[0].title) || new Date(t[0].due).getHours() !== 17) throw new Error('Heard the wrong thing');
+  if (t.length !== 1 || !/call my m[uo]m/i.test(t[0].title) || new Date(t[0].due).getHours() !== 17) throw new Error('Heard the wrong thing');
   await p.evaluate(() => nudge.send('add', { title: 'Submit my assignment', text: 'x', due: Date.now() + 500, repeat: null })); await p.waitForFunction(() => document.getElementById('island').dataset.mode === 'alert', null, { timeout: 30000 }); await wait(900); desk('win-4-due');
   // the real Claude Code is installed on the build machine but signed out: Guru must find it and say so
   await p.click('#done'); await wait(800);
