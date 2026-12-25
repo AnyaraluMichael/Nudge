@@ -39,7 +39,7 @@ function patience(t) {
 reset();
 process.parentPort.on('message', ({ data: m }) => {
   try {
-    if (m.type === 'start') { reset(); for (const x of m.before || []) hear(x); say('hearing'); setTimeout(brain, 60); } // what was said while waking up counts too
+    if (m.type === 'ping') say('pong'); else if (m.type === 'start') { reset(); for (const x of m.before || []) hear(x); say('hearing'); setTimeout(brain, 60); } // what was said while waking up counts too
     else if (m.type === 'ready') setTimeout(brain, 60);
     else if (m.type === 'check') words(m.samples).then((text) => say('checked', { text }), () => say('checked', { text: '' }));
     else if (m.type === 'audio') {

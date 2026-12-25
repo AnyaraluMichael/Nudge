@@ -7,6 +7,7 @@ const make = (threshold, score) => { const spot = new sherpa.KeywordSpotter({ fe
   return { fresh, hear(x) { st.acceptWaveform({ samples: x, sampleRate: RATE }); n += x.length; while (spot.isReady(st)) { spot.decode(st); if (spot.getResult(st).keyword) { fresh(); return true; } } if (n > RATE * 600) fresh(); return false; } }; };
 const strict = make(keen ? .04 : .1, keen ? 2.5 : 2), eager = make(.005, 5); let last = [], held = 0;
 process.parentPort.on('message', ({ data: x }) => {
+  if (x === 'ping') return process.parentPort.postMessage({ pong: true });
   if (x === 'reset') { strict.fresh(); eager.fresh(); last = []; held = 0; return; } // don't hear the same call twice
   last.push(x); held += x.length; while (held - last[0].length > KEEP) held -= last.shift().length;
   const sure = strict.hear(x), maybe = eager.hear(x);

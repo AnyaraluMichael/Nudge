@@ -1,5 +1,5 @@
 // The avatar's own window: a see-through sheet over the screen he is on. Clicks pass through everything but him and his bubble.
-const { BrowserWindow, screen, powerMonitor } = require('electron'), path = require('path');
+const { BrowserWindow, screen, powerMonitor } = require('electron'), path = require('path'), os = require('os');
 let win = null, box = null, out = false, ready = false, queue = [], hits = [], holding = false, through = true, pollT, api, away = false, scene = null, ear = { state: 'off' }, full = false, hidden = false;
 const say = (type, x) => { if (win && !win.isDestroyed() && ready) win.webContents.send('nudge', type, x); else queue.push([type, x]); };
 const rel = (p) => ({ x: p.x - box.x, y: p.y - box.y });
@@ -7,25 +7,32 @@ function make() {
   if (win && !win.isDestroyed()) return; ready = false; queue = [];
   win = new BrowserWindow({ ...box, show: false, frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, focusable: false, skipTaskbar: true, hasShadow: false, thickFrame: false, alwaysOnTop: true, title: 'Guru avatar', ...(process.platform === 'win32' ? { type: 'toolbar' } : {}), webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false } });
   win.setIgnoreMouseEvents(true); through = true; win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', (e) => e.preventDefault());
-  win.webContents.on('render-process-gone', () => { const w = win; win = null; if (out) { out = false; api.tell('avatar', { v: 'in' }); } w?.destroy(); }); // he goes back in rather than leaving you without an island
+  const mine = win; mine.webContents.on('render-process-gone', () => { if (win === mine) rebuild(); });
   win.on('close', (e) => { if (!api.quitting()) e.preventDefault(); }); win.loadFile(path.join(__dirname, 'buddy.html'));
+}
+let spot = null, falls = [], overT = 0;
+function rebuild() { // his window stopped or crashed: a new one, standing where he stood. If it keeps happening he goes back in rather than leaving you without an island
+  const w = win, n = Date.now(); win = null; hits = []; holding = false; falls = falls.filter((t) => n - t < 3e5); falls.push(n);
+  try { const id = w?.webContents.getOSProcessId(); if (id) process.kill(id, 'SIGKILL'); } catch {} w?.destroy(); if (!out) return; if (falls.length > 3 || !spot || spot.leaving) return from.home();
+  make(); say('stand', { at: [spot.x, spot.y], from: rel(api.notch()), size: size(), k: api.share(near({ x: box.x + box.width / 2, y: box.y + box.height / 2 }).bounds) }); say('ear', ear); if (scene) say('scene', scene); setTimeout(() => out && front(), 250);
 }
 const front = () => { if (win && !win.isDestroyed() && !full && !hidden) { if (!win.isVisible()) { win.showInactive(); sure = 0; } win.setAlwaysOnTop(true, 'screen-saver'); win.moveTop(); } };
 const place = (d) => { say('share', api.share(d.bounds)); box = sheet(d); if (fullAt !== null) setTimeout(cover, 50); if (win && !win.isDestroyed()) { win.setBounds(box); const b = win.getBounds(); if (b.width !== box.width || b.height !== box.height) win.setBounds(box); } }; // twice: moving to a monitor with another scale resizes it once
 const near = (p) => screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }), same = (d) => d.workArea.x === box.x && d.workArea.y === box.y;
 let sure = 0, lastHand = '';
 function grip(v) { const n = Date.now(); if (v !== through || n - sure > 500) { through = v; sure = n; win.setIgnoreMouseEvents(v); } } // said again now and then, in case Windows forgot
-function poll() {
-  clearTimeout(pollT); if (!out) return;
+let pollAt = 0;
+function poll() { clearTimeout(pollT); if (!out) return; try { follow(); } catch (e) { console.error('avatar poll', e); } pollAt = Date.now(); pollT = setTimeout(poll, holding ? 12 : 30); } // whatever happens, it looks again
+function follow() {
   if (win && !win.isDestroyed() && win.isVisible()) {
     const c = screen.getCursorScreenPoint();
     if (holding) { // carried: he goes wherever the mouse goes, onto another monitor too
       const d = near(c); if (!same(d)) { const o = box; place(d); say('moved', { dx: o.x - box.x, dy: o.y - box.y }); lastHand = ''; }
       const h = c.x + ',' + c.y; if (h !== lastHand) { const first = !lastHand; lastHand = h; if (!first || !same(d)) say('hand', [c.x - box.x, c.y - box.y]); }
     } else lastHand = '';
-    const p = rel(c); grip(!(holding || hits.some((h) => p.x >= h[0] && p.x <= h[0] + h[2] && p.y >= h[1] && p.y <= h[1] + h[3])));
+    const p = rel(c), over = hits.some((h) => p.x >= h[0] && p.x <= h[0] + h[2] && p.y >= h[1] && p.y <= h[1] + h[3]); grip(!(holding || over));
+    if (over && !holding && !api.busy() && !full && !hidden && Date.now() - overT > 400) { overT = Date.now(); win.moveTop(); } // your mouse is on him: nothing else may lie in between
   }
-  pollT = setTimeout(poll, holding ? 12 : 30);
 }
 let fullAt = null, fullT, hides = [];
 function cover() { // only when it is on his own monitor, and never back and forth: if he keeps being sent away, the check is wrong and he stays
@@ -47,14 +54,18 @@ function act(c) {
   if (c.do === 'other') { if (!out) return enter({ do: 'greet' }); const l = screen.getAllDisplays(), n = l[(l.findIndex(same) + 1) % l.length]; if (same(n)) return; place(n); return say('do', { do: 'here', fresh: true, at: [box.width / 2, box.height * .6] }); }
   if (!out) { if (c.do === 'here') { const n = api.notch(), nd = screen.getDisplayNearestPoint({ x: Math.round(n.x), y: Math.round(n.y) }).workArea; x.at = [x.at[0] + box.x - nd.x, x.at[1] + box.y - nd.y]; } return enter(x); } say('do', x);
 }
+let loose = 0;
 const from = { // messages from his window
-  ready() { ready = true; const q = queue; queue = []; q.forEach(([t, x]) => say(t, x)); }, hits(l) { hits = Array.isArray(l) ? l : []; }, hold(v) { holding = !!v; }, talk() { api.talk(); }, menu() { api.menu(); }, press(id) { id === 'micSettings' ? api.micSettings() : api.tell('press', id); }, hover(v) { api.tell('hovered', !!v); },
+  ready() { ready = true; try { os.setPriority(win.webContents.getOSProcessId(), os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch {} const q = queue; queue = []; q.forEach(([t, x]) => say(t, x)); }, hits(l) { hits = Array.isArray(l) ? l : []; }, hold(v) { holding = !!v; }, talk() { api.talk(); }, menu() { api.menu(); }, press(id) { id === 'micSettings' ? api.micSettings() : api.tell('press', id); }, hover(v) { api.tell('hovered', !!v); },
+  pong(x) { api.pong(); if (!win || !x) return; spot = x; if (holding && !x.held) { if (++loose > 1) { loose = 0; holding = false; } } else loose = 0; },
   landed() { api.tell('thud'); }, back() { act({ do: 'in' }); },
   home() { out = false; full = false; hits = []; holding = false; clearTimeout(pollT); api.tell('avatar', { v: 'in' }); setTimeout(() => { if (!out && win && !win.isDestroyed()) win.hide(); }, 60); },
 };
 module.exports = {
   init(o) { api = o; if (process.env.GURU_TEST) globalThis.__guru = module.exports;
-    setInterval(() => { if (!out) return; front(); const a = powerMonitor.getSystemIdleTime() > 240; if (a !== away) { away = a; say('away', a); } }, 5000); },
+    setInterval(() => { if (!out) return; const a = powerMonitor.getSystemIdleTime() > 240; if (a !== away) { away = a; say('away', a); } }, 5000); },
+  awake: () => out && ready && !!win && !win.isDestroyed() && win.isVisible() && !win.webContents.isLoading(), ping: () => say('ping'), rebuild,
+  refresh() { if (!out) return; if (Date.now() - pollAt > 1500) poll(); if (!api.busy()) front(); },
   isOut: () => out, act, front, message(type, x) { if (Object.hasOwn(from, type)) from[type](x); },
   scene(x) { if (x?.k === 'alert' && box) x.at = x.id === scene?.id ? scene.at : Object.values(rel(screen.getCursorScreenPoint())); scene = x; if (out) say('scene', x); }, ear(x) { ear = x; if (out) say('ear', x); }, sound(x) { if (out) say('sound', x); }, level(x) { if (out) say('level', x); }, resize() { if (out) say('size', size()); },
   hide() { hidden = true; if (win && !win.isDestroyed()) win.hide(); }, show() { hidden = false; if (out) front(); },

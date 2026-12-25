@@ -192,7 +192,7 @@ async function armWake() { // keep listening for the phrase, quietly retry if th
 }
 navigator.mediaDevices.addEventListener('devicechange', () => { if (!voice) { closeMic(); setTimeout(armWake, 800); } }); setInterval(() => { if (!mic) armWake(); }, 60000);
 let heardAt = Date.now();
-setInterval(() => { if (mic && !micOpening && Date.now() - heardAt > 6000) { heardAt = Date.now(); if (voice?.stage === 'listen') return; closeMic(); armWake(); } }, 3000); // sound stopped arriving (sleep, another app, a new headset): reconnect
+setInterval(() => { if (mic && !micOpening && Date.now() - heardAt > (voice?.stage === 'listen' ? 2500 : 6000)) { heardAt = Date.now(); closeMic(); if (voice?.stage === 'listen') { stopVoice(); setTimeout(armWake, 1200); } else armWake(); } else if (voice?.stage === 'listen' && !mic && Date.now() - voice.t0 > 12000) fail('The microphone didn’t start. Try once more.'); }, 1500); // sound stopped arriving (sleep, another app, a new headset): reconnect
 function onAudio(data) {
   heardAt = Date.now();
   recent.push(data); if (recent.length > RING) recent.shift();
@@ -288,12 +288,13 @@ island.addEventListener('pointerdown', (e) => {
   if (e.button || e.target.closest('button,input,ul,p,#agenda,.body')) return;
   d = { x: e.screenX, y: e.screenY, on: false, pill: mode() === 'pill' }; island.setPointerCapture(e.pointerId);
 });
-island.addEventListener('pointermove', (e) => { if (d && !d.on && Math.hypot(e.screenX - d.x, e.screenY - d.y) > 5) { d.on = true; island.classList.add('dragging'); nudge.send('drag', true); } });
+island.addEventListener('pointermove', (e) => { if (d && !(e.buttons & 1)) return drop(e); if (d && !d.on && Math.hypot(e.screenX - d.x, e.screenY - d.y) > 5) { d.on = true; island.classList.add('dragging'); nudge.send('drag', true); } });
 const drop = (e) => { if (!d) return; const was = d; d = null; island.classList.remove('dragging'); if (was.on) nudge.send('drag', false); else if (was.pill && e.type === 'pointerup') setOpen(true, false, deck.startTab()); };
 island.addEventListener('pointerup', drop); island.addEventListener('pointercancel', drop); island.addEventListener('lostpointercapture', drop);
 $('pill').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(true, true, 'home'); } };
 
 nudge.on((type, x) => {
+  if (type === 'ping') return nudge.send('pong', { voice: !!voice, drag: !!d?.on });
   if (deck.on(type, x)) return;
   if (type === 'avatar') setOut(x.v === 'out', x.quick);
   else if (type === 'obeyed') { release(); voice = null; heard = null; clearTimeout(heardT); nudge.send('voice', 'idle'); draw(); }
