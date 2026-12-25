@@ -17,7 +17,7 @@ function poll() {
   if (win && !win.isDestroyed() && win.isVisible()) { const p = rel(screen.getCursorScreenPoint()), inside = holding || hits.some((h) => p.x >= h[0] && p.x <= h[0] + h[2] && p.y >= h[1] && p.y <= h[1] + h[3]); if (inside === through) { through = !inside; win.setIgnoreMouseEvents(through); } }
   pollT = setTimeout(poll, 30);
 }
-const size = () => ({ small: .75, normal: 1, big: 1.35 }[api.settings().avatarSize] || 1);
+const size = () => ({ tiny: .34, small: .5, normal: .67, big: 1 }[api.settings().avatarSize] || .5);
 function enter(then) { // the notch melts first, then he drops out of it
   if (out) return then && say('do', then); const n = api.notch(), d = screen.getDisplayNearestPoint({ x: Math.round(n.x), y: Math.round(n.y) }); out = true; hidden = false; box = { ...d.workArea }; make(); win.setBounds(box);
   api.tell('avatar', { v: 'out' }); setTimeout(() => { if (!out) return; front(); say('enter', { from: rel(n), size: size(), then }); if (scene) say('scene', scene); poll(); }, 330);

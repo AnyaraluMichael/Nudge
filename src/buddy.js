@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id), me = $('me'), shade = $('shade'),
 const clamp = (v, a, b) => Math.max(a, Math.min(Math.max(a, b), v));
 let W = innerWidth, H = innerHeight, Z = 5, sizing = 1, t = 0, scene = null, own = null, ownT, away = false, hop0 = 0, notch = { x: W / 2, y: 0 }, level = 0;
 const b = { on: false, x: W / 2, y: H * .7, z: 0, vz: 0, d: 0, want: 0, turnT: 0, spin: 0, spinT: 0, mode: 'idle', frame: 0, ft: 0, wave: 0, crouch: 0, blink: 2, shut: 0, vx: 0, dust: [], to: null, then: null, hero: 0, heroic: false, leaving: 0, stroll: false, strollT: 3, dance: 0, hand: null };
+const fall = () => 2500 * (b.heroic || b.leaving ? Math.max(Z / 6, H / 1080) : Z / 6); // a long drop takes the same time however small he is
 const k = () => Z / 6; // everything was tuned at 6 screen pixels to one of his
 function measure() { W = innerWidth; H = innerHeight; const r = devicePixelRatio; Z = Math.max(2, Math.round(6 * Math.min(H * r / 1016, W * r / 1920) * sizing)) / r; for (const [c, w, h] of [[me, 46, 50], [shade, 26, 4], [dustC, 60, 14]]) { c.style.width = w * Z + 'px'; c.style.height = h * Z + 'px'; } b.x = clamp(b.x, 13 * Z, W - 13 * Z); b.y = clamp(b.y, 38 * Z, H - Z * 2); last = ''; }
 
@@ -20,8 +21,8 @@ function step(dt) {
   if (b.spin > 0) { b.spinT -= dt; if (b.spinT <= 0) { b.spinT = .05; b.d = (b.d + 1) % 8; b.spin--; b.want = b.d; } }
   else if (b.d !== b.want) { b.turnT -= dt; if (b.turnT <= 0) { const n = (b.want - b.d + 8) % 8; b.d = (b.d + (n <= 4 ? 1 : 7)) % 8; b.turnT = .065; } }
   if (b.mode === 'turn' && b.d === b.want && !b.spin) { b.mode = 'walk'; b.ft = b.frame = 0; }
-  if (b.mode === 'walk') { const dx = b.to[0] - b.x, dy = b.to[1] - b.y, L = Math.hypot(dx, dy), fast = b.stroll ? .7 : L > 700 * k() || b.quick ? 1.5 : 1, v = 350 * k() * fast * dt; b.quick = fast > 1 && L > 40; b.ft += dt * fast; if (b.ft > 1 / 18) { b.ft -= 1 / 18; b.frame = (b.frame + 1) % 8; } if (L <= v) { [b.x, b.y] = b.to; b.mode = 'idle'; b.quick = false; after(); } else { b.x += dx / L * v; b.y += dy / L * v; } }
-  if (b.mode === 'air') { b.vz -= 2500 * k() * dt; b.z += b.vz * dt; if (b.leaving && b.y - b.z < notch.y + 4 * Z) return gone(); if (b.z <= 0 && b.vz < 0) { b.z = 0; b.mode = 'idle'; b.spin = 0; if (b.heroic) { b.heroic = false; b.hero = HERO; b.d = b.want = 0; puff(); blast(); nudge.send('av', 'landed'); } else { b.crouch = .2; b.want = 0; puff(); after(); } } }
+  if (b.mode === 'walk') { const dx = b.to[0] - b.x, dy = b.to[1] - b.y, L = Math.hypot(dx, dy), fast = b.stroll ? .8 : L > 260 || b.quick ? 1.6 : 1, v = Math.max(350 * k() * fast, b.stroll ? 0 : (fast > 1 ? 440 : 230) * W / 1920) * dt; b.quick = fast > 1 && L > 40; b.ft += dt * fast; if (b.ft > 1 / 18) { b.ft -= 1 / 18; b.frame = (b.frame + 1) % 8; } if (L <= v) { [b.x, b.y] = b.to; b.mode = 'idle'; b.quick = false; after(); } else { b.x += dx / L * v; b.y += dy / L * v; } }
+  if (b.mode === 'air') { b.vz -= fall() * dt; b.z += b.vz * dt; if (b.leaving && b.y - b.z < notch.y + 4 * Z) return gone(); if (b.z <= 0 && b.vz < 0) { b.z = 0; b.mode = 'idle'; b.spin = 0; if (b.heroic) { b.heroic = false; b.hero = HERO; b.d = b.want = 0; puff(); blast(); nudge.send('av', 'landed'); } else { b.crouch = .2; b.want = 0; puff(); after(); } } }
   if (b.mode === 'held') { const [hx, hy] = b.hand, px = b.x, e = 1 - Math.exp(-dt * 24); b.x += (hx - b.x) * e; b.y += (hy + 32 * Z + b.z - b.y) * e; b.vx += ((b.x - px) / dt - b.vx) * (1 - Math.exp(-dt * 9)); const v = b.vx / k(); face(v > 420 ? 2 : v > 110 ? 1 : v < -420 ? 6 : v < -110 ? 7 : 0); }
   if (b.mode === 'idle' && !b.leaving && !b.hero) {
     if (scene?.k === 'alert') { b.stroll = false; if (b.wave < .3) b.wave = 1.2; }
@@ -73,7 +74,7 @@ box.onmouseenter = () => nudge.send('av', 'hover', true); box.onmouseleave = () 
 
 /* ---------- coming and going ---------- */
 function gone() { b.on = false; b.leaving = 0; own = null; for (const c of [me, shade, dustC]) c.style.visibility = 'hidden'; box.classList.remove('on'); shown = ''; nudge.send('av', 'home'); }
-function leave(n) { notch = n; b.stroll = false; b.dance = 0; own = null; const up = () => { b.leaving = 1; bubble(); face(4); setTimeout(() => { if (!b.on) return; b.crouch = .16; wake(); setTimeout(() => { if (!b.on) return; b.crouch = 0; puff(); hop(Math.sqrt(2 * 2500 * k() * Math.max(200, b.y - notch.y + 60 * k())) / k(), 40); wake(); }, 150); }, 330); }; const under = Math.min(H - 4 * Z, notch.y + 90 * Z); b.y - notch.y < 46 * Z || Math.abs(b.x - n.x) > 4 * Z || b.y > under + 40 * Z ? go(n.x, clamp(b.y, notch.y + 60 * Z, under), up) : up(); wake(); }
+function leave(n) { notch = n; b.stroll = false; b.dance = 0; own = null; const up = () => { b.leaving = 1; bubble(); face(4); setTimeout(() => { if (!b.on) return; b.crouch = .16; wake(); setTimeout(() => { if (!b.on) return; b.crouch = 0; puff(); hop(Math.sqrt(2 * fall() * Math.max(200, b.y - notch.y + 60 * k())) / k(), 40); wake(); }, 150); }, 330); }; const under = Math.min(H - 4 * Z, notch.y + 90 * Z); b.y - notch.y < 46 * Z || Math.abs(b.x - n.x) > 4 * Z || b.y > under + 40 * Z ? go(n.x, clamp(b.y, notch.y + 60 * Z, under), up) : up(); wake(); }
 function command(c) {
   const a = c.do; if (a !== 'stroll') b.stroll = false; b.dance = 0; away = false;
   if (a === 'greet') { b.wave = 2; tellYou('Where do you need me?'); } else if (a === 'go') go(c.x == null ? b.x : 0 + W * (.09 + .82 * c.x), c.y == null ? b.y : c.y === 0 ? 46 * Z : c.y === 1 ? H - 6 * Z : H * .6);
