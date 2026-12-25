@@ -117,7 +117,7 @@ const on = {
   power(what) { life.power(what); }, // the island makes you hold the button for these
 
   wakeAudio(x) { if (db.settings.wake && !talking) wakeUp().postMessage(x); },
-  typing(v) { if (avatar.isOut()) return avatar.focus(!!v); if (v) { win.focus(); win.webContents.focus(); } else win.blur(); }, // the keyboard comes to him, then goes back to your app
+  typing(v) { if (avatar.isOut()) avatar.focus(!!v); else if (v) { win.focus(); win.webContents.focus(); } else win.blur(); if (!v) setTimeout(() => life.focusTo('back'), 40); }, // the keyboard comes to him, then goes back to your app
   voice(v, before) { if (v === 'type') { talking = true; if (linked() === 'plan') { const f = db.settings.files ? reach() : []; brain.warmUp(db.settings.depth, f); hands.index(f); } return; } if (v === 'start') { talking = true; if (linked() === 'plan') { const f = db.settings.files ? reach() : []; brain.warmUp(db.settings.depth, f); hands.index(f); } ears().postMessage({ type: 'start', before }); } else { if (v !== 'stop') { talking = false; if (v === 'cancel') brain.cool(); } child?.postMessage({ type: v }); } },
   audio(samples) { child?.postMessage({ type: 'audio', samples }); },
   micSettings() { shell.openExternal('ms-settings:privacy-microphone'); },
@@ -346,7 +346,7 @@ function summon(v) { show(); win.focus(); tell('open', { v }); }
 function tune() { show(); win.focus(); tell('spotify', { open: true, id: spotify.id(), uri: spotify.REDIRECT }); }
 function link() { show(); win.focus(); tell('link'); }
 function talk() { show(); tell('talk'); }
-function type() { show(); tell('type'); }
+function type() { life.focusTo('keep'); show(); tell('type'); }
 /* Mute Guru: no microphone and no sounds, for when other people are around. Both shortcuts still work. */
 function hush(v) {
   const s = db.settings; if (!!s.quiet === v) return; if (v) { s.quiet = { wake: s.wake, mute: s.mute }; s.wake = false; s.mute = true; } else { s.wake = s.quiet.wake; s.mute = s.quiet.mute; s.quiet = null; }
