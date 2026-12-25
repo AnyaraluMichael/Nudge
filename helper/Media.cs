@@ -25,11 +25,13 @@ static class GuruMedia {
   static IntPtr before = IntPtr.Zero;
   static bool Mine(IntPtr h) { uint pid; GetWindowThreadProcessId(h, out pid); try { return System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant().StartsWith("guru"); } catch { return false; } }
   static void Keep() { var h = GetForegroundWindow(); if (h != IntPtr.Zero && !Mine(h)) before = h; }
-  static void Back() { // only if nothing else has the keyboard: if you clicked somewhere, that wins
-    for (int i = 0; i < 4; i++) { var h = GetForegroundWindow(); if ((h != IntPtr.Zero && !Mine(h)) || before == IntPtr.Zero || !IsWindow(before)) return; keybd_event(0, 0, 0, UIntPtr.Zero); keybd_event(0, 0, 2, UIntPtr.Zero); SetForegroundWindow(before); Thread.Sleep(60); }
+  static volatile bool held = false; // while you type to Guru, the remembered app stays as it is
+  static void Back() {
+    for (int i = 0; i < 6 && before != IntPtr.Zero && IsWindow(before) && GetForegroundWindow() != before; i++) { keybd_event(0, 0, 0, UIntPtr.Zero); keybd_event(0, 0, 2, UIntPtr.Zero); SetForegroundWindow(before); Thread.Sleep(60); }
+    held = false;
   }
   static async Task Command(string line) {
-    var word = line.Trim(); if (word == "keep") { Keep(); return; } if (word == "back") { Back(); return; }
+    var word = line.Trim(); if (word == "keep") { Keep(); held = true; return; } if (word == "back") { Back(); return; }
     var s = now; if (s == null) return; var a = line.Trim().Split(' ');
     try {
       if (a[0] == "toggle") await s.TryTogglePlayPauseAsync(); else if (a[0] == "play") await s.TryPlayAsync(); else if (a[0] == "pause") await s.TryPauseAsync();
@@ -82,7 +84,7 @@ static class GuruMedia {
   static int midX, midY;
   static void Screen() { // Windows' plain "busy" answer is not used: on a monitor with no taskbar it counts Guru's own see-through window as a full-screen app
     string was = ""; try { SetProcessDPIAware(); } catch { }
-    for (;;) { try { Keep(); } catch { } int s; bool full = false; try { full = Covers() || (SHQueryUserNotificationState(out s) == 0 && s == 3); } catch { } string now = full ? "{\"full\":true,\"x\":" + midX + ",\"y\":" + midY + "}" : "{\"full\":false}"; if (now != was && !(was == "" && !full)) { was = now; Say(now); } Thread.Sleep(700); }
+    for (;;) { try { if (!held) Keep(); } catch { } int s; bool full = false; try { full = Covers() || (SHQueryUserNotificationState(out s) == 0 && s == 3); } catch { } string now = full ? "{\"full\":true,\"x\":" + midX + ",\"y\":" + midY + "}" : "{\"full\":false}"; if (now != was && !(was == "" && !full)) { was = now; Say(now); } Thread.Sleep(700); }
   }
   static void Main() {
     Console.OutputEncoding = new UTF8Encoding(false);

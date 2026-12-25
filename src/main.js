@@ -10,7 +10,7 @@ app.setAppUserModelId('com.michael.nudge');
 if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), 'Nudge')); // the app was called Nudge first: keep its reminders and settings
 if (!app.requestSingleInstanceLock()) app.quit();
 
-let typeOk = false, typeMoved = '', heart = null, idleTalk = 0, win, tray, file, photoFile, photo = '', undo = null, menuOpen = false, quitting = false;
+let typeT, typeOk = false, typeMoved = '', heart = null, idleTalk = 0, win, tray, file, photoFile, photo = '', undo = null, menuOpen = false, quitting = false;
 let db = { tasks: [], settings: { mute: false, color: 'Marigold', nag: 120, pos: null, startup: null, sort: 'time', key: KEYS[0], typeKey: TYPE_KEYS[0], quiet: null, wake: true, look: 'me', depth: 'sonnet', files: true, extra: [], via: null } };
 let size = { w: 200, h: 44, mode: 'pill' }, cur = null, home = null, docked = null;
 
@@ -117,7 +117,9 @@ const on = {
   power(what) { life.power(what); }, // the island makes you hold the button for these
 
   wakeAudio(x) { if (db.settings.wake && !talking) wakeUp().postMessage(x); },
-  typing(v) { if (avatar.isOut()) avatar.focus(!!v); else if (v) { win.focus(); win.webContents.focus(); } else win.blur(); if (!v) setTimeout(() => life.focusTo('back'), 40); }, // the keyboard comes to him, then goes back to your app
+  typing(v) { // the keyboard comes to him, then goes back to your app, or to whatever you clicked on
+    clearTimeout(typeT); const go = () => { if (avatar.isOut()) avatar.focus(!!v); else if (v) { win.focus(); win.webContents.focus(); } else if (win.isFocused()) win.blur(); }; if (v) return go();
+    life.focusTo('keep'); typeT = setTimeout(() => { go(); setTimeout(() => life.focusTo('back'), 50); }, process.platform === 'win32' ? 70 : 0); },
   voice(v, before) { if (v === 'type') { talking = true; if (linked() === 'plan') { const f = db.settings.files ? reach() : []; brain.warmUp(db.settings.depth, f); hands.index(f); } return; } if (v === 'start') { talking = true; if (linked() === 'plan') { const f = db.settings.files ? reach() : []; brain.warmUp(db.settings.depth, f); hands.index(f); } ears().postMessage({ type: 'start', before }); } else { if (v !== 'stop') { talking = false; if (v === 'cancel') brain.cool(); } child?.postMessage({ type: v }); } },
   audio(samples) { child?.postMessage({ type: 'audio', samples }); },
   micSettings() { shell.openExternal('ms-settings:privacy-microphone'); },

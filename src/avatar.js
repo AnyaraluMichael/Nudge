@@ -11,7 +11,7 @@ function make() {
   win.on('blur', () => { if (keys) say('typeEnd'); }); win.on('close', (e) => { if (!api.quitting()) e.preventDefault(); }); win.loadFile(path.join(__dirname, 'buddy.html'));
 }
 let keys = false; // his window never takes the keyboard, except while you type to him; afterwards it goes back to the app you were in
-function focus(v) { if (!win || win.isDestroyed()) return; if (v) { if (full || hidden) return api.tell('typeAway', ''); win.setFocusable(true); win.setSkipTaskbar(true); front(); win.focus(); win.webContents.focus(); keys = true; say('focus'); } else if (keys) { keys = false; win.blur(); win.setFocusable(false); win.setSkipTaskbar(true); front(); } }
+function focus(v) { if (!win || win.isDestroyed()) return; if (v) { if (full || hidden) return api.tell('typeAway', ''); win.setFocusable(true); win.setSkipTaskbar(true); front(); win.focus(); win.webContents.focus(); keys = true; say('focus'); } else if (keys) { keys = false; if (win.isFocused()) win.blur(); win.setFocusable(false); win.setSkipTaskbar(true); front(); } }
 let spot = null, falls = [], overT = 0;
 function rebuild() { // his window stopped or crashed: a new one, standing where he stood. If it keeps happening he goes back in rather than leaving you without an island
   const w = win, n = Date.now(); win = null; hits = []; holding = false; falls = falls.filter((t) => n - t < 3e5); falls.push(n);
