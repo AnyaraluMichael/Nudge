@@ -11,13 +11,14 @@ if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.jo
 if (!app.requestSingleInstanceLock()) app.quit();
 
 let heart = null, idleTalk = 0, win, tray, file, photoFile, photo = '', undo = null, menuOpen = false, quitting = false;
-let db = { tasks: [], settings: { mute: false, color: 'Marigold', nag: 120, pos: null, startup: null, sort: 'time', key: KEYS[0], wake: true, look: 'mark', depth: 'sonnet', files: true, extra: [], via: null } };
+let db = { tasks: [], settings: { mute: false, color: 'Marigold', nag: 120, pos: null, startup: null, sort: 'time', key: KEYS[0], wake: true, look: 'me', depth: 'sonnet', files: true, extra: [], via: null } };
 let size = { w: 200, h: 44, mode: 'pill' }, cur = null, home = null, docked = null;
 
 /* ---------- storage ---------- */
 function load() {
   file = path.join(app.getPath('userData'), 'reminders.json'); photoFile = path.join(app.getPath('userData'), 'avatar.png');
   for (const f of [file, file + '.bak']) { try { const x = JSON.parse(fs.readFileSync(f, 'utf8')); db = { tasks: x.tasks, settings: { ...db.settings, ...x.settings } }; break; } catch {} }
+  if (!db.settings.faced) { if (/^(?:mark|light)$/.test(db.settings.look)) db.settings.look = 'me'; db.settings.faced = true; } // his face takes the place of the 23, once
   try { photo = 'data:image/png;base64,' + fs.readFileSync(photoFile).toString('base64'); } catch {}
 }
 function save() {
@@ -236,9 +237,8 @@ function follow() {
     const m = screen.getCursorScreenPoint(), dx = m.x - cur.x, dy = m.y - cur.y;
     const inside = !!dragging || (Math.abs(dx) <= size.w / 2 + 1 && dy >= -1 && dy <= size.h + 1);
     if (inside !== !through || through === null) { through = !inside; win.setIgnoreMouseEvents(through); }
-    const dist = Math.hypot(dx, dy); if (dist < 420) wait = 30;
-    const l = dist < 420 ? [clamp(dx / 60, -3, 3).toFixed(1), clamp(dy / 60, -2, 3).toFixed(1)] : [0, 0];
-    if (l.join() !== look) { look = l.join(); tell('look', l); }
+    wait = Math.hypot(dx, dy) < 420 ? 30 : 60;
+    const l = [Math.round(dx / 3) * 3, Math.round(dy / 3) * 3]; if (l.join() !== look) { look = l.join(); tell('look', l); } // his eyes follow the mouse everywhere
   }
   return wait;
 }
@@ -272,7 +272,7 @@ const menu = () => {
     linked() ? { label: 'Claude', submenu: [{ label: linked() === 'plan' ? 'Using your Claude plan' : 'Using your API key', enabled: false }, { label: 'Change…', click: link }, { type: 'separator' }, ...[['Quick (Haiku)', 'haiku'], ['Smart, quick for easy things (Sonnet)', 'sonnet'], ['Deepest, slower (Opus)', 'opus']].map(([label, d]) => ({ label, type: 'radio', checked: s.depth === d, click: () => { s.depth = d; commit(); } })), { type: 'separator' }, { label: 'Disconnect Claude', click: () => { brain.forget(); s.via = null; commit(); } }] } : { label: 'Connect Claude…', click: link },
     { label: 'Files', submenu: [{ label: 'Let Guru use my files', type: 'checkbox', checked: s.files, click: () => { s.files = !s.files; commit(); } }, { type: 'separator' }, ...hands.standard().map((d) => ({ label: path.basename(d), enabled: false })), ...s.extra.map((d) => ({ label: d, submenu: [{ label: 'Stop using this folder', click: () => { s.extra = s.extra.filter((x) => x !== d); commit(); } }] })), { type: 'separator' }, { label: 'Add a folder…', click: addFolder }] },
     { type: 'separator' },
-    { label: 'Avatar', submenu: [...[['23, dark', 'mark'], ['23, light', 'light']].map(([label, look]) => ({ label, type: 'radio', checked: !photo && s.look === look, click: () => { s.look = look; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), ...Object.keys(COLORS).map((c) => ({ label: `Bell, ${c.toLowerCase()}`, type: 'radio', checked: !photo && s.look === 'bell' && s.color === c, click: () => { s.look = 'bell'; s.color = c; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), { type: 'separator' }, { label: 'Use my own picture…', type: photo ? 'checkbox' : 'normal', checked: !!photo, click: pickPhoto }] },
+    { label: 'Avatar', submenu: [...[['My face', 'me'], ['23, dark', 'mark'], ['23, light', 'light']].map(([label, look]) => ({ label, type: 'radio', checked: !photo && s.look === look, click: () => { s.look = look; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), ...Object.keys(COLORS).map((c) => ({ label: `Bell, ${c.toLowerCase()}`, type: 'radio', checked: !photo && s.look === 'bell' && s.color === c, click: () => { s.look = 'bell'; s.color = c; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), { type: 'separator' }, { label: 'Use my own picture…', type: photo ? 'checkbox' : 'normal', checked: !!photo, click: pickPhoto }] },
     { label: 'Microphone', submenu: [{ label: 'Hearing test…', click: () => { show(); tell('test'); } }, { type: 'separator' }, ...[['', 'Whatever Windows uses'], ...mics.map((m) => [m, m])].map(([v, label]) => ({ label: label.replace(/&/g, '&&'), type: 'radio', checked: (s.micName || '') === v, click: () => { s.micName = v; commit(); tell('rearm'); } })), { type: 'separator' }, { label: 'Windows microphone settings…', click: () => on.micSettings() }] },
     { label: 'Mascot moves around by himself', type: 'checkbox', checked: s.roam !== false, click: () => { s.roam = s.roam === false; commit(); avatar.act({ do: 'free', v: s.roam }); } },
     { label: 'Size on my screen', submenu: [['Tiny', 'tiny'], ['Small', 'small'], ['Normal', 'normal'], ['Big', 'big']].map(([label, v]) => ({ label, type: 'radio', checked: (s.avatarSize || 'small') === v, click: () => { s.avatarSize = v; commit(); avatar.resize(); } })) },

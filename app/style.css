@@ -33,6 +33,7 @@ svg.hi{display:block;width:20px;height:20px}
 #hList{list-style:none;padding:10px 4px 0;user-select:text;max-height:180px;overflow:auto}#hList .plain{list-style:none}#hList li{padding:6px 0;overflow-wrap:anywhere}#hList b{display:block;font-weight:600}#hList span{color:var(--skin);font-size:13px;letter-spacing:-.1px}#hList .plain{color:var(--dim)}
 #hBtns{display:flex;gap:6px;margin-top:12px}#hBtns .btn{padding:0 18px}#hUndo[hidden]{display:none}
 #mark{display:none;position:absolute;left:0;top:50%;width:100%;transform:translateY(-50%);overflow:visible}.tab{fill:#222;stroke:rgba(255,255,255,.34);stroke-width:4;paint-order:stroke}.num{fill:#fff}
+#head{display:none;position:absolute;left:4.6px;top:0;width:54.86px;height:64px}.is-me #head{display:block}.is-me #bell{display:none}.is-me #ring{transform-origin:50% 90%}.is-me.sleep #ring{animation:none}.is-me.glad-now #ring{animation:hop 520ms var(--out)}
 .is-23 #mark{display:block}.is-23 #bell{display:none}.is-23.light .tab{fill:#fff;stroke:none}.is-23.light .num{fill:#111}
 .is-23 #ring{transform-origin:0 85%}.is-23.sleep #ring{animation:none}.is-23.glad-now #ring{animation:hop 520ms var(--out)}@keyframes hop{35%{transform:translateY(-9%) rotate(-4deg)}}
 #hSay{padding:10px 4px 0;font-size:15px;line-height:22px;user-select:text;text-wrap:pretty}#hSay{max-height:190px;overflow:auto}#hSay:empty{display:none}#hList i{font-style:normal;color:var(--dim)}

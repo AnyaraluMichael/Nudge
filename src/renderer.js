@@ -1,6 +1,7 @@
 import { icon } from './icons.js';
 import { parse, parseMany } from './parse.js';
 import { makeDeck } from './deck.js';
+import { paint, HW, HH } from './head.js';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 document.querySelectorAll('[data-i]').forEach((e) => { e.innerHTML = icon(e.dataset.i); });
@@ -58,6 +59,14 @@ function drawAlert() {
   $('aTitle').textContent = t.title;
 }
 let scale = 1, last = '', docked = true, out = false, outT = 0, told = '', hovered = false;
+/* ---------- his face: the eyes follow the mouse, wherever it is on your screens ---------- */
+const big = document.createElement('canvas'), BIG = 8; big.width = HW * BIG; big.height = HH * BIG; let gaze = '', aim = [0, 0], blink = false, spotAv = [0, 0, 1], facing = false;
+function look() {
+  if (!facing || !$('head')) return; const cx = (spotAv[0] + 32 * spotAv[2] - W / 2) * scale, cy = (spotAv[1] + 46 * spotAv[2]) * scale, dx = aim[0] - cx, dy = aim[1] - cy, d = Math.hypot(dx, dy) || 1, far = d < 22 ? 0 : d < 150 ? 1.2 : 2.4;
+  const gx = Math.max(-2, Math.min(2, Math.round(dx / d * far))), gy = Math.max(-2, Math.min(2, Math.round(dy / d * far))), px = Math.max(24, Math.round(64 * spotAv[2] * scale * devicePixelRatio)), k = [gx, gy, blink, px].join(); if (k === gaze) return; gaze = k;
+  paint(big.getContext('2d'), BIG, gx, gy, blink); const c = $('head'), g = c.getContext('2d'); c.height = px; c.width = Math.round(px * HW / HH); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(big, 0, 0, c.width, c.height); c.dataset.look = gx + ',' + gy;
+}
+(function blinks() { setTimeout(() => { if (facing && !out && !document.hidden) { blink = true; look(); setTimeout(() => { blink = false; look(); }, 130); } blinks(); }, 3500 + Math.random() * 5000); })();
 /* ---------- when the avatar is out he does the showing: this passes on what the island would have said ---------- */
 function mirrorOut() {
   if (!out) return; const m = mode(), tx = (id) => $(id).textContent.trim(); let x = null;
@@ -74,25 +83,25 @@ function setOut(v, quick) { // the notch melts down, then he drops out of it; co
   else { $('shadow').classList.remove('melt'); draw(); mirrorOut(); }
 }
 function layout(instant) {
-  if ($('shadow').classList.contains('melt')) return; const m = mode(), narrow = (W - NARROW) / 2, away = out && m !== 'panel' && m !== 'link'; let w = NARROW, h, r, av, show = true; const mark = (x, y, s) => (wide ? [x, y, s / 64] : [x + 2, y + 4, (s - 8) / 64]);
-  if (m === 'pill') { w = Math.ceil($('pill').offsetWidth); h = docked ? 38 : 44; r = docked ? 18 : 22; av = wide ? [(W - w) / 2 + 12, h / 2 - 18, 36 / 64] : [(W - w) / 2 + 10, h / 2 - 15, 30 / 64]; show = deck.showsMark(); }
+  if ($('shadow').classList.contains('melt')) return; const m = mode(), narrow = (W - NARROW) / 2, away = out && m !== 'panel' && m !== 'link'; let w = NARROW, h, r, av, show = true; const mark = (x, y, s) => (wide || facing ? [x, y, s / 64] : [x + 2, y + 4, (s - 8) / 64]);
+  if (m === 'pill') { w = Math.ceil($('pill').offsetWidth); h = docked ? 38 : 44; r = docked ? 18 : 22; av = facing ? [(W - w) / 2 + 5, h - 52, 50 / 64] : wide ? [(W - w) / 2 + 12, h / 2 - 18, 36 / 64] : [(W - w) / 2 + 10, h / 2 - 15, 30 / 64]; show = deck.showsMark(); }
   else if (m === 'panel') { w = 640; h = Math.ceil($('panel').offsetHeight); r = 30; av = mark((W - w) / 2 + 20, 8, 40); }
-  else if (m === 'voice') { w = 320; h = 68; r = 34; av = [(W - w) / 2 + 14, 12, 44 / 64]; }
+  else if (m === 'voice') { w = 320; h = 68; r = 34; av = facing ? [(W - w) / 2 + 10, 5, 58 / 64] : [(W - w) / 2 + 14, 12, 44 / 64]; }
   else if (m === 'heard') { h = Math.ceil($('heard').offsetHeight); r = 32; av = mark(narrow + 18, 13, 46); }
   else if (m === 'link') { h = Math.ceil($('link').offsetHeight); r = 30; av = mark(narrow + 18, 11, 46); }
   else { h = Math.ceil($('alert').offsetHeight); r = 32; av = [narrow + 20, 20, 1]; }
   $('shadow').classList.toggle('gone', away); if (away) { w = 120; h = 0; show = false; }
-  const key = [m, w, h, wide, docked, show, away].join(); if (key === last) return;
+  const key = [m, w, h, wide, facing, docked, show, away].join(); if (key === last) return;
   last = key;
   if (instant) { $('shadow').classList.add('instant'); requestAnimationFrame(() => requestAnimationFrame(() => $('shadow').classList.remove('instant'))); }
   island.dataset.mode = $('shadow').dataset.mode = m; $('shadow').classList.toggle('docked', docked); avatar.classList.toggle('away', !show);
   const x = (W - w) / 2, t = docked ? 0 : r; island.style.clipPath = `inset(0px ${x}px ${520 - h}px ${x}px round ${t}px ${t}px ${r}px ${r}px)`;
   $('flareL').style.transform = `translateX(${x - 13}px)`; $('flareR').style.transform = `translateX(${W - x - 1}px)`;
-  avatar.style.transform = `translate(${av[0]}px,${av[1]}px) scale(${av[2]})`;
+  avatar.style.transform = `translate(${av[0]}px,${av[1]}px) scale(${av[2]})`; spotAv = av; look();
   nudge.send('size', away ? { w: 0, h: 0, mode: 'out', instant } : { w, h, mode: m, instant });
 }
 function draw(instant) {
-  wide = wideNow() && !S.photo; document.body.classList.toggle('wide', wide); avatar.classList.toggle('is-23', wide); avatar.classList.toggle('light', S.settings.look === 'light');
+  facing = S.settings.look === 'me' && !S.photo; avatar.classList.toggle('is-me', facing); wide = wideNow() && !S.photo; document.body.classList.toggle('wide', wide || facing); avatar.classList.toggle('is-23', wide); avatar.classList.toggle('light', S.settings.look === 'light');
   document.body.classList.toggle('wakes', !!S.settings.wake); drawPanel(); drawPill(); drawHint(); drawAlert(); layout(instant);
   avatar.classList.toggle('sleep', !S.tasks.length && mode() === 'pill');
   const s = S.settings, root = document.documentElement.style;
@@ -320,7 +329,7 @@ nudge.on((type, x) => {
   else if (type === 'text') onText(x.text);
   else if (type === 'voiceError') { if (voice) fail('The speech engine stopped. Try once more.'); }
   else if (type === 'blur') { if (open && !input.value.trim()) setOpen(false); }
-  else if (type === 'look') $('look').style.transform = `translate(${x[0]}px,${x[1]}px)`;
+  else if (type === 'look') { aim = x; look(); const n = Math.hypot(...x) < 420; $('look').style.transform = n ? `translate(${Math.max(-3, Math.min(3, x[0] / 60))}px,${Math.max(-2, Math.min(3, x[1] / 60))}px)` : ''; }
 });
 setInterval(() => draw(), 10000);
 document.fonts.ready.then(() => { draw(true); nudge.send('ready'); });
