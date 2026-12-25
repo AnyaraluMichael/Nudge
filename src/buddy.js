@@ -43,13 +43,13 @@ function pose() {
 }
 
 /* ---------- drawing ---------- */
-let last = '', lastPos = '', hitT = 0, lastHit = '', music = false; const cx = me.getContext('2d'), sx = shade.getContext('2d'), dx = dustC.getContext('2d'); const snap = (v) => Math.round(v * devicePixelRatio) / devicePixelRatio;
+let last = '', lastPos = '', hitT = 0, saidT = 0, lastHit = '', music = false; const cx = me.getContext('2d'), sx = shade.getContext('2d'), dx = dustC.getContext('2d'); const snap = (v) => Math.round(v * devicePixelRatio) / devicePixelRatio;
 sx.fillStyle = '#0a0f1e'; [[3, 0, 20], [1, 1, 24], [1, 2, 24], [3, 3, 20]].forEach(([x, y, w]) => sx.fillRect(x, y, w, 1));
 function draw() {
   const p = pose(), key = JSON.stringify(p); if (key !== last) { last = key; cx.clearRect(0, 0, 46, 50); cx.putImageData(image(p), 0, 0); }
   const X = snap(b.x - 23 * Z), Y = snap(b.y - b.z - 44 * Z), pos = X + ',' + Y + ',' + Z + ',' + Math.round(b.z); if (pos !== lastPos) { lastPos = pos; me.style.transform = `translate(${X}px,${Y}px)`; const q = clamp(1 - b.z / (700 * k()), .35, 1); shade.style.transform = `translate(${snap(b.x - 13 * Z * q)}px,${snap(b.y - 2 * Z)}px) scale(${q},1)`; seat(); }
   if (b.dust.length || dustC.dataset.on) { dx.clearRect(0, 0, 60, 14); dustC.dataset.on = b.dust.length ? 1 : ''; for (const q of b.dust) { dx.fillStyle = `rgba(255,255,255,${.85 * (1 - q.l / .42)})`; const s = q.l < .2 ? 2 : 1; dx.fillRect(Math.round(q.x), Math.round(q.y) - 1, s, s); } if (b.dust[0]) dustC.style.transform = `translate(${snap(b.dust[0].gx - 30 * Z)}px,${snap(b.dust[0].gy - 11 * Z)}px)`; }
-  const now = performance.now(); if (now - hitT > 80) { hitT = now; const l = [[b.x - 11 * Z, b.y - b.z - 34 * Z, 22 * Z, 35 * Z]]; if (box.classList.contains('on')) l.push([bx, by, box.offsetWidth, box.offsetHeight]); const s = JSON.stringify(l.map((r) => r.map(Math.round))); if (s !== lastHit) { lastHit = s; nudge.send('av', 'hits', JSON.parse(s)); } }
+  const now = performance.now(); if (now - hitT > 80) { hitT = now; const l = [[b.x - 11 * Z, b.y - b.z - 34 * Z, 22 * Z, 35 * Z]]; if (box.classList.contains('on')) l.push([bx, by, box.offsetWidth, box.offsetHeight]); const s = JSON.stringify(l.map((r) => r.map(Math.round))); if (s !== lastHit || now - saidT > 1000) { lastHit = s; saidT = now; nudge.send('av', 'hits', JSON.parse(s)); } }
 }
 let lastT = 0, loopT = 0, raf = 0; const busy = () => b.mode !== 'idle' || b.d !== b.want || b.spin || b.crouch > 0 || b.hero > 0 || b.dust.length || b.wave > 0 || b.dance > 0;
 function loop() { raf = 0; if (!b.on) return; const n = performance.now(); let e = Math.min(.12, (n - lastT) / 1000); lastT = n; while (e > 0 && b.on) { step(Math.min(e, 1 / 120)); e -= 1 / 120; } if (!b.on) return; draw(); next(); }
@@ -85,6 +85,7 @@ function command(c) {
 nudge.on((type, x) => {
   if (type === 'enter') { sizing = x.size; notch = x.from; measure(); Object.assign(b, { on: true, x: clamp(notch.x, 14 * Z, W - 14 * Z), d: 0, want: 0, leaving: 0, stroll: false, dance: 0, wave: 0, crouch: 0, hero: 0, heroic: true, dust: [], after: null }); b.y = clamp(Math.max(H * .7, notch.y + 70 * Z), 40 * Z, H - 4 * Z); b.z = b.y - notch.y - 14 * Z; for (const c of [me, shade, dustC]) c.style.visibility = 'visible'; lastT = performance.now(); last = lastPos = lastHit = ''; hop(0, 16, () => { face(0); if (x.then) command(x.then); }); draw(); bubble(); wake(); }
   else if (type === 'leave') leave(x); else if (type === 'do') command(x); else if (type === 'away') { away = x; wake(); } else if (type === 'size') { sizing = x; measure(); wake(); }
+  else if (type === 'moved') { b.x += x.dx; b.y += x.dy; notch = { x: notch.x + x.dx, y: notch.y + x.dy }; if (b.hand) b.hand = [b.hand[0] + x.dx, b.hand[1] + x.dy]; wake(); } else if (type === 'hand') { if (press?.on) { b.hand = x; wake(); } }
   else if (type === 'level') { const l = [...$('bars').children]; l.forEach((i, n) => { i.style.transform = `scaleY(${.16 + .84 * (x[x.length - l.length + n] || 0)})`; }); }
   else if (type === 'scene') {
     const was = scene; music = !!x?.music; scene = x?.k ? x : null; if (scene) { away = false; if (b.mode === 'idle' && !b.hero) face(0); if (scene.k !== 'timer') { clearTimeout(ownT); own = null; } }
@@ -95,8 +96,8 @@ nudge.on((type, x) => {
 });
 /* ---------- pick him up, put him down where you want him ---------- */
 let press = null;
-me.onpointerdown = (e) => { if (e.button || b.leaving) return; me.setPointerCapture(e.pointerId); press = { x: e.clientX, y: e.clientY, on: false }; nudge.send('av', 'hold', true); };
-me.onpointermove = (e) => { if (!press) return; if (!press.on && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) { press.on = true; b.stroll = false; b.dance = 0; b.then = b.after = null; b.spin = 0; b.hero = 0; b.heroic = false; b.mode = 'held'; b.vx = 0; b.z = Math.max(b.z, 9 * Z); me.classList.add('held'); bubble(); } if (press.on) { b.hand = [e.clientX, e.clientY]; wake(); } };
+me.onpointerdown = (e) => { if (e.button || b.leaving) return; me.setPointerCapture(e.pointerId); press = { x: e.clientX, y: e.clientY, on: false, loose: 0 }; nudge.send('av', 'hold', true); };
+me.onpointermove = (e) => { if (!press) return; if (!(e.buttons & 1)) { if (++press.loose > 2) letGo(e); return; } press.loose = 0; if (!press.on && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) { press.on = true; b.stroll = false; b.dance = 0; b.then = b.after = null; b.spin = 0; b.hero = 0; b.heroic = false; b.mode = 'held'; b.vx = 0; b.z = Math.max(b.z, 9 * Z); me.classList.add('held'); bubble(); } if (press.on) { b.hand = [e.clientX, e.clientY]; wake(); } };
 const letGo = (e) => { if (!press) return; const p = press; press = null; me.classList.remove('held'); nudge.send('av', 'hold', false); if (!p.on) { if (e.type === 'pointerup') nudge.send('av', 'talk'); return; } b.x = clamp(b.x, 14 * Z, W - 14 * Z); const feet = b.y - b.z; b.y = clamp(b.y, 40 * Z, H - 3 * Z); b.z = Math.max(0, b.y - feet); if (Math.abs(e.clientX - notch.x) < 130 && e.clientY < notch.y + 60) { b.mode = 'idle'; b.z = 0; nudge.send('av', 'back'); } else hop(0, 0); bubble(); wake(); };
 me.onpointerup = letGo; me.onpointercancel = letGo; addEventListener('contextmenu', (e) => { e.preventDefault(); nudge.send('av', 'menu'); }); addEventListener('resize', () => { measure(); wake(); });
 window.__b = b; measure(); nudge.send('av', 'ready');

@@ -8,6 +8,7 @@ const words = (t, out) => {
   if (/\b(?:into|to|in) the (?:notch|island)$|^(?:morph|turn|change|switch) back\b/.test(t)) return { do: 'in' };
   if (out && /^(?:(?:go|get|come|jump|hop|step|climb) (?:back )?(?:in|inside|home)|go back|back in|go back in there|get back in there)$/.test(t)) return { do: 'in' };
   if (/^(?:come|get|walk|run|move|go)(?: over| back)? (?:here|to me|over here|to my (?:mouse|cursor|pointer)|where i am)$|^over here$/.test(t)) return { do: 'here' };
+  if (/^(?:go|move|walk|run|head|jump|come|hop)\b.*\b(?:other|second|next|main|first|big|laptop)(?: one| side)? ?(?:screen|monitor|display)$/.test(t)) return { do: 'other' };
   const m = /^(?:go|move|walk|run|head|stand|jump|come|stay|wait)\b(.*)$/.exec(t);
   if (m && PLACE.test(m[1]) && !m[1].replace(FILL, '').replace(/\b(?:at|in|on|into|over|by|near)\b/g, '').trim()) {
     const p = m[1], x = /\bleft\b/.test(p) ? 0 : /\bright\b/.test(p) ? 1 : null, y = /\b(?:top|upper|up)\b/.test(p) ? 0 : /\b(?:bottom|lower|down)\b/.test(p) ? 1 : null, mid = /\b(?:middle|cent)/.test(p);

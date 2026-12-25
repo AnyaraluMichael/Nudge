@@ -10,12 +10,22 @@ function make() {
   win.webContents.on('render-process-gone', () => { const w = win; win = null; if (out) { out = false; api.tell('avatar', { v: 'in' }); } w?.destroy(); }); // he goes back in rather than leaving you without an island
   win.on('close', (e) => { if (!api.quitting()) e.preventDefault(); }); win.loadFile(path.join(__dirname, 'buddy.html'));
 }
-const front = () => { if (win && !win.isDestroyed() && !full && !hidden) { if (!win.isVisible()) win.showInactive(); win.setAlwaysOnTop(true, 'screen-saver'); win.moveTop(); } };
-const place = (d) => { box = { ...d.workArea }; win && !win.isDestroyed() && win.setBounds(box); };
+const front = () => { if (win && !win.isDestroyed() && !full && !hidden) { if (!win.isVisible()) { win.showInactive(); sure = 0; } win.setAlwaysOnTop(true, 'screen-saver'); win.moveTop(); } };
+const place = (d) => { box = { ...d.workArea }; if (win && !win.isDestroyed()) { win.setBounds(box); const b = win.getBounds(); if (b.width !== box.width || b.height !== box.height) win.setBounds(box); } }; // twice: moving to a monitor with another scale resizes it once
+const near = (p) => screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }), same = (d) => d.workArea.x === box.x && d.workArea.y === box.y;
+let sure = 0, lastHand = '';
+function grip(v) { const n = Date.now(); if (v !== through || n - sure > 500) { through = v; sure = n; win.setIgnoreMouseEvents(v); } } // said again now and then, in case Windows forgot
 function poll() {
   clearTimeout(pollT); if (!out) return;
-  if (win && !win.isDestroyed() && win.isVisible()) { const p = rel(screen.getCursorScreenPoint()), inside = holding || hits.some((h) => p.x >= h[0] && p.x <= h[0] + h[2] && p.y >= h[1] && p.y <= h[1] + h[3]); if (inside === through) { through = !inside; win.setIgnoreMouseEvents(through); } }
-  pollT = setTimeout(poll, 30);
+  if (win && !win.isDestroyed() && win.isVisible()) {
+    const c = screen.getCursorScreenPoint();
+    if (holding) { // carried: he goes wherever the mouse goes, onto another monitor too
+      const d = near(c); if (!same(d)) { const o = box; place(d); say('moved', { dx: o.x - box.x, dy: o.y - box.y }); lastHand = ''; }
+      const h = c.x + ',' + c.y; if (h !== lastHand) { const first = !lastHand; lastHand = h; if (!first || !same(d)) say('hand', [c.x - box.x, c.y - box.y]); }
+    } else lastHand = '';
+    const p = rel(c); grip(!(holding || hits.some((h) => p.x >= h[0] && p.x <= h[0] + h[2] && p.y >= h[1] && p.y <= h[1] + h[3])));
+  }
+  pollT = setTimeout(poll, holding ? 12 : 30);
 }
 const size = () => ({ tiny: .34, small: .5, normal: .67, big: 1 }[api.settings().avatarSize] || .5);
 function enter(then) { // the notch melts first, then he drops out of it
@@ -24,9 +34,10 @@ function enter(then) { // the notch melts first, then he drops out of it
 }
 const home = () => rel(api.notch());
 function act(c) {
-  if (c.do === 'out') return enter({ do: 'greet' }); if (c.do === 'in') return out ? say('leave', home()) : null;
+  if (c.do === 'out') return enter({ do: 'greet' }); if (c.do === 'in') { if (!out) return; const d = near(api.notch()); if (same(d)) return say('leave', home()); place(d); say('do', { do: 'here', fresh: true, at: [home().x, box.height * .5] }); return setTimeout(() => out && say('leave', home()), 1300); } // back to the notch's own monitor first
   let x = { ...c };
   if (c.do === 'here') { const p = screen.getCursorScreenPoint(), d = screen.getDisplayNearestPoint(p); if (out && (d.workArea.x !== box.x || d.workArea.y !== box.y)) { place(d); x.fresh = true; } else if (!out) box = { ...d.workArea }; x.at = [p.x - box.x, p.y - box.y]; }
+  if (c.do === 'other') { if (!out) return enter({ do: 'greet' }); const l = screen.getAllDisplays(), n = l[(l.findIndex(same) + 1) % l.length]; if (same(n)) return; place(n); return say('do', { do: 'here', fresh: true, at: [box.width / 2, box.height * .6] }); }
   if (!out) { if (c.do === 'here') { const n = api.notch(), nd = screen.getDisplayNearestPoint({ x: Math.round(n.x), y: Math.round(n.y) }).workArea; x.at = [x.at[0] + box.x - nd.x, x.at[1] + box.y - nd.y]; } return enter(x); } say('do', x);
 }
 const from = { // messages from his window
