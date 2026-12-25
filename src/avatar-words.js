@@ -14,6 +14,7 @@ const words = (t, out) => {
   if (/\b(?:remind|reminder|remember|tomorrow|tonight|timer|call|buy)\b/.test(t)) return null;
   if (/\b(?:morph\w*|morf\w*|more f\w+|turn|change|changed|transform|switch|convert)\b.*\b(?:avatar|abatar|mascots?|muscat|character)\b/.test(t) && !/\bback\b/.test(t)) return { do: 'out' };
   if (/^(?:step(?:ped)?|stepp|come|came|pop|hop|jump|climb) ?out(?: (?:here|of there|of the notch|to me|side))?$|^outside$|^(?:show|bring|call|wake)(?: me)?(?: out| up)?(?: your| my| the)? ?(?:avatar|mascot|character)(?: out)?$/.test(t)) return { do: 'out' };
+  if (/^(?:(?:do|be|go|become|like) )?(?:an? |the |my |your )?super ?(?:hero|heroes|hiro|heroe|zero)(?: (?:landing|land|mode|time|jump|smash|pose))?$/.test(t)) return { do: 'drop' }; // up into the sky, and a smash landing
   if (/^(?:the |do )?(?:domain|do ?main|the ?main|main|domaine?|remain|romain|domin\w*) (?:exp[aeio]n[a-z]*|extension)$/.test(t)) return { do: 'drop' };
   if (/^(?:(?:michael|guru) )?(?:(?:go |come |get )?back (?:in|and|to) (?:the )?black|(?:(?:return|go|move|get|come|head|walk|run)(?: back)?|back) (?:to|at) (?:the )?(?:very )?top(?: (?:cent(?:er|re)|middle))?(?: (?:of|off|on) (?:the |my )?(?:screen|page|monitor))?)$/.test(t)) return { do: 'top' };
   if (/\b(?:into|to|in) the (?:notch|island)$|^(?:morph|turn|change|switch) back\b/.test(t)) return { do: 'in' };
