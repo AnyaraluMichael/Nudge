@@ -148,6 +148,8 @@ function clean(out, tasks, now) { // never trust times or ids blindly
   return { reply: String(out.reply || '').trim().slice(0, 1500), changes: done, actions: Array.isArray(out.actions) ? out.actions : [] };
 }
 const shrug = (raw) => { try { const j = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)); return !j.actions?.length && !j.changes?.length && (!j.reply || /\?\s*$|\b(?:not sure|didn['’]t (?:catch|understand|get)|don['’]t (?:understand|know what)|did you mean|what do you mean|can you (?:clarify|repeat|rephrase)|could you (?:clarify|repeat|rephrase)|say (?:that|it) again|i can['’]t|give me a few)\b/i.test(j.reply)); } catch { return false; } };
+/* a command to Guru himself that came back as a reminder */
+const misfiled = (text, raw) => { try { const c = typeof raw === 'string' ? JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)).changes : raw; return c?.length > 0 && c.every((x) => x.action === 'add' && !x.due) && /\b(?:island|notch|mascot|avatar|guru|screen|monitor)\b/i.test(text) && !/\b(?:remind|reminder|remember|forget|list|task|note)\b/i.test(text); } catch { return false; } };
 async function think(text, tasks, depth, via, laptop, again) {
   looked = false;
   const now = Date.now(), d = new Date(now); if (now - talkAt > 5 * 6e4) talk = [];
@@ -168,9 +170,9 @@ async function think(text, tasks, depth, via, laptop, again) {
     }
     raw = (r.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
   }
-  if (via === 'plan' && !again && pace(text, depth) !== depth && shrug(raw)) return think(text, tasks, depth, via, laptop, true); // the quick model asked instead of acting: let the smarter one do it
+  if (via === 'plan' && !again && pace(text, depth) !== depth && (shrug(raw) || misfiled(text, raw))) return think(text, tasks, depth, via, laptop, true); // the quick model asked instead of acting: let the smarter one do it
   const a = raw.indexOf('{'), z = raw.lastIndexOf('}'); let j; try { j = JSON.parse(raw.slice(a, z + 1)); } catch { if (a >= 0 || !raw.trim()) throw oops('Claude’s answer came back garbled. Try again.'); j = { reply: raw, changes: [], actions: [] }; }
-  const out = clean(j, tasks, now); talk = [...talk, said, { role: 'assistant', content: raw }].slice(-8); talkAt = now; return { ...out, looked };
+  const out = clean(j, tasks, now); if (misfiled(text, out.changes)) { out.changes = []; if (!out.reply && !out.actions.length) out.reply = 'I couldn’t do that one.'; } talk = [...talk, said, { role: 'assistant', content: raw }].slice(-8); talkAt = now; return { ...out, looked };
 }
 const openSignIn = () => { const exe = findCode(); if (exe) shell.openPath(exe); }; // Claude Code opens in its own window and asks to sign in
 module.exports = { shrug, warmUp, cool, openSignIn, cancel, hasKey, connect, connectPlan, forget, think, explain, clean };

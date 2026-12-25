@@ -84,7 +84,7 @@ function setOut(v, quick) { // the notch melts down, then he drops out of it; co
 }
 function layout(instant) {
   if ($('shadow').classList.contains('melt')) return; const m = mode(), narrow = (W - NARROW) / 2, away = out && m !== 'panel' && m !== 'link'; let w = NARROW, h, r, av, show = true; const mark = (x, y, s) => (wide || facing ? [x, y, s / 64] : [x + 2, y + 4, (s - 8) / 64]);
-  if (m === 'pill') { w = Math.ceil($('pill').offsetWidth); h = docked ? 38 : 44; r = docked ? 18 : 22; av = facing ? [(W - w) / 2 + 5, h - 52, 50 / 64] : wide ? [(W - w) / 2 + 12, h / 2 - 18, 36 / 64] : [(W - w) / 2 + 10, h / 2 - 15, 30 / 64]; show = deck.showsMark(); }
+  if (m === 'pill') { w = Math.ceil($('pill').offsetWidth); h = docked ? 38 : 44; r = docked ? 18 : 22; av = facing ? [(W - w) / 2 + 8, (h - (docked ? 34 : 38)) / 2, (docked ? 34 : 38) / 64] : wide ? [(W - w) / 2 + 12, h / 2 - 18, 36 / 64] : [(W - w) / 2 + 10, h / 2 - 15, 30 / 64]; show = deck.showsMark(); }
   else if (m === 'panel') { w = 640; h = Math.ceil($('panel').offsetHeight); r = 30; av = mark((W - w) / 2 + 20, 8, 40); }
   else if (m === 'voice') { w = 320; h = 68; r = 34; av = facing ? [(W - w) / 2 + 10, 5, 58 / 64] : [(W - w) / 2 + 14, 12, 44 / 64]; }
   else if (m === 'heard') { h = Math.ceil($('heard').offsetHeight); r = 32; av = mark(narrow + 18, 13, 46); }
@@ -101,7 +101,7 @@ function layout(instant) {
   nudge.send('size', away ? { w: 0, h: 0, mode: 'out', instant } : { w, h, mode: m, instant });
 }
 function draw(instant) {
-  facing = S.settings.look === 'me' && !S.photo; avatar.classList.toggle('is-me', facing); wide = wideNow() && !S.photo; document.body.classList.toggle('wide', wide || facing); avatar.classList.toggle('is-23', wide); avatar.classList.toggle('light', S.settings.look === 'light');
+  facing = S.settings.look === 'me' && !S.photo; avatar.classList.toggle('is-me', facing); wide = wideNow() && !S.photo; document.body.classList.toggle('wide', wide || facing); document.body.classList.toggle('me', facing); avatar.classList.toggle('is-23', wide); avatar.classList.toggle('light', S.settings.look === 'light');
   document.body.classList.toggle('wakes', !!S.settings.wake); drawPanel(); drawPill(); drawHint(); drawAlert(); layout(instant);
   avatar.classList.toggle('sleep', !S.tasks.length && mode() === 'pill');
   const s = S.settings, root = document.documentElement.style;
@@ -267,10 +267,11 @@ function onText(text) {
   v.stage = 'think'; v.text = text; $('vText').textContent = 'Thinking'; $('voice').classList.add('thinking'); mirrorOut(); nudge.send('think', text);
   setTimeout(() => { if (voice === v) $('vText').textContent = 'Still on it'; mirrorOut(); }, 9000);
 }
+const CHORE = /\b(?:remind|reminder|remember|don['’]?t (?:let me )?forget|note|buy|pay|call|submit|collect|pick up|finish|renew|return)\b/i; // only these become a reminder when Claude can't be reached; a command never does
 function onThought(x) {
   const had = voice?.stage === 'think' ? voice : confirming ? { text: '' } : null; confirming = false; if (!had) return;
   if (x.local) return QUESTION.test(had.text) ? showHeard('That needs Claude', '', false, false, 'I can save reminders, open apps and tell the time on my own. For anything else, right-click me and choose Connect Claude.') : saveHere(had.text);
-  if (x.error) return QUESTION.test(had.text) || DOING.test(had.text) ? showHeard('No answer this time', '', false, false, x.error) : saveHere(had.text, x.error + ' I saved this without it.');
+  if (x.error) return QUESTION.test(had.text) || DOING.test(had.text) ? showHeard('No answer this time', '', false, false, x.error) : CHORE.test(had.text) || parseMany(had.text).some((p) => p.due) ? saveHere(had.text, x.error + ' I saved this without it.') : showHeard('No answer this time', '', false, false, x.error + ' Nothing was saved. Say it again in a moment.');
   const N = { add: 'Added', update: 'Changed', done: 'Done', delete: 'Removed' }, c = x.changes || [], did = x.did || [], ask = x.ask, only = c.length && !did.length && c.every((y) => y.action === 'add');
   const few = (l) => l.slice(0, 6).map((t) => `<li><b>${esc(t)}</b></li>`).join('') + (l.length > 6 ? `<li class="plain">and ${l.length - 6} more</li>` : '');
   showHeard(ask ? (ask.length === 1 ? 'Shall I?' : `Shall I? ${ask.length} steps`) : only ? (c.length === 1 ? 'Got it' : `Got it, ${c.length} reminders`) : did.length && !c.length && !x.undo ? 'On it' : c.length || did.length ? 'Done' : 'Guru',

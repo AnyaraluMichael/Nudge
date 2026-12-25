@@ -1,6 +1,6 @@
 @font-face{font-family:"Plus Jakarta Sans";src:url(font.woff2) format("woff2");font-weight:200 800}
 @font-face{font-family:"Plus Jakarta Sans";src:url(font-ext.woff2) format("woff2");font-weight:200 800;unicode-range:U+0100-02BA,U+1E00-1EFF,U+20A0-20AB,U+20AD-20C0}
-body.wide{--lead:56px;--lead2:62px}
+body.wide{--lead:56px;--lead2:62px}body.me{--lead:45px}
 :root{--w:660px;--tint:#fff;--blue:#4c9dff;--green:#43d673;--red:#ff5f57;--orange:#ff9f2e;--skin:#ffc145;--face:#2b1a00;--dim:#9b9ba1;--fill:#1d1d20;--fill2:#29292d;
  --out:cubic-bezier(.23,1,.32,1);
  --spring:linear(0,.009,.035 2.1%,.141,.281 6.700%,.723 12.900%,.938 16.700%,1.017,1.053 21.900%,1.064 24%,1.059 26.300%,1.012 35.300%,.998 42%,.996 49%,1);--calm:cubic-bezier(.32,.72,0,1)}
