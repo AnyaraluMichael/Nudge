@@ -13,7 +13,7 @@ function startMedia() {
   c.on('close', () => { helper = null; media = null; tell('media', null); if (++falls < 6) setTimeout(startMedia, 3000 * falls); });
 }
 function heardMedia(m) {
-  if (m.ready) return; if ('full' in m) return onFull(m.full); if (m.none || !m.title) { media = null; return tell('media', null); }
+  if (m.ready) return; if ('full' in m) return onFull(m); if (m.none || !m.title) { media = null; return tell('media', null); }
   const same = media && media.title === m.title && media.artist === m.artist; let art = same ? media.art : '';
   if (m.art) { try { const i = nativeImage.createFromBuffer(Buffer.from(m.art, 'base64')); if (!i.isEmpty()) { const { width: w, height: h } = i.getSize(), s = Math.min(w, h); art = 'data:image/jpeg;base64,' + i.crop({ x: (w - s) >> 1, y: (h - s) >> 1, width: s, height: s }).resize({ width: 168, height: 168, quality: 'best' }).toJPEG(86).toString('base64'); } } catch {} }
   media = { ...m, art, at: Date.now(), from: source(m.app) }; tell('media', media);

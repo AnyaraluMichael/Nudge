@@ -11,7 +11,7 @@ function make() {
   win.on('close', (e) => { if (!api.quitting()) e.preventDefault(); }); win.loadFile(path.join(__dirname, 'buddy.html'));
 }
 const front = () => { if (win && !win.isDestroyed() && !full && !hidden) { if (!win.isVisible()) { win.showInactive(); sure = 0; } win.setAlwaysOnTop(true, 'screen-saver'); win.moveTop(); } };
-const place = (d) => { box = { ...d.workArea }; if (win && !win.isDestroyed()) { win.setBounds(box); const b = win.getBounds(); if (b.width !== box.width || b.height !== box.height) win.setBounds(box); } }; // twice: moving to a monitor with another scale resizes it once
+const place = (d) => { box = sheet(d); if (fullAt !== null) setTimeout(cover, 50); if (win && !win.isDestroyed()) { win.setBounds(box); const b = win.getBounds(); if (b.width !== box.width || b.height !== box.height) win.setBounds(box); } }; // twice: moving to a monitor with another scale resizes it once
 const near = (p) => screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }), same = (d) => d.workArea.x === box.x && d.workArea.y === box.y;
 let sure = 0, lastHand = '';
 function grip(v) { const n = Date.now(); if (v !== through || n - sure > 500) { through = v; sure = n; win.setIgnoreMouseEvents(v); } } // said again now and then, in case Windows forgot
@@ -27,30 +27,38 @@ function poll() {
   }
   pollT = setTimeout(poll, holding ? 12 : 30);
 }
+let fullAt = null, fullT, hides = [];
+function cover() { // only when it is on his own monitor, and never back and forth: if he keeps being sent away, the check is wrong and he stays
+  const n = Date.now(); hides = hides.filter((t) => n - t < 60000); const v = out && fullAt !== null && near({ x: box.x + box.width / 2, y: box.y + box.height / 2 }).id === fullAt && (full || hides.length < 3); if (v === full) return; full = v; if (v) hides.push(n); if (!out) return;
+  if (v) win?.hide(); else front(); api.tell('avatar', { v: v ? 'in' : 'out', quick: true });
+}
+// a sliver short of the whole screen, so Windows never takes his window for a full-screen app
+const sheet = (d) => { const a = d.workArea, b = d.bounds; return { ...a, height: a.height - (a.width >= b.width && a.height >= b.height ? 2 : 0) }; };
 const size = () => ({ tiny: .34, small: .5, normal: .67, big: 1 }[api.settings().avatarSize] || .5);
 function enter(then) { // the notch melts first, then he drops out of it
-  if (out) return then && say('do', then); const n = api.notch(), d = screen.getDisplayNearestPoint({ x: Math.round(n.x), y: Math.round(n.y) }); out = true; hidden = false; box = { ...d.workArea }; make(); win.setBounds(box);
+  if (out) return then && say('do', then); const n = api.notch(), d = screen.getDisplayNearestPoint({ x: Math.round(n.x), y: Math.round(n.y) }); out = true; hidden = false; full = false; box = sheet(d); if (fullAt !== null) setTimeout(cover, 2500); make(); win.setBounds(box);
   api.tell('avatar', { v: 'out' }); setTimeout(() => { if (!out) return; front(); say('enter', { from: rel(n), size: size(), then }); if (scene) say('scene', scene); poll(); }, 330);
 }
 const home = () => rel(api.notch());
 function act(c) {
   if (c.do === 'out') return enter({ do: 'greet' }); if (c.do === 'in') { if (!out) return; const d = near(api.notch()); if (same(d)) return say('leave', home()); place(d); say('do', { do: 'here', fresh: true, at: [home().x, box.height * .5] }); return setTimeout(() => out && say('leave', home()), 1300); } // back to the notch's own monitor first
   let x = { ...c };
-  if (c.do === 'here') { const p = screen.getCursorScreenPoint(), d = screen.getDisplayNearestPoint(p); if (out && (d.workArea.x !== box.x || d.workArea.y !== box.y)) { place(d); x.fresh = true; } else if (!out) box = { ...d.workArea }; x.at = [p.x - box.x, p.y - box.y]; }
+  if (c.do === 'here') { const p = screen.getCursorScreenPoint(), d = screen.getDisplayNearestPoint(p); if (out && (d.workArea.x !== box.x || d.workArea.y !== box.y)) { place(d); x.fresh = true; } else if (!out) box = sheet(d); x.at = [p.x - box.x, p.y - box.y]; }
   if (c.do === 'other') { if (!out) return enter({ do: 'greet' }); const l = screen.getAllDisplays(), n = l[(l.findIndex(same) + 1) % l.length]; if (same(n)) return; place(n); return say('do', { do: 'here', fresh: true, at: [box.width / 2, box.height * .6] }); }
   if (!out) { if (c.do === 'here') { const n = api.notch(), nd = screen.getDisplayNearestPoint({ x: Math.round(n.x), y: Math.round(n.y) }).workArea; x.at = [x.at[0] + box.x - nd.x, x.at[1] + box.y - nd.y]; } return enter(x); } say('do', x);
 }
 const from = { // messages from his window
   ready() { ready = true; const q = queue; queue = []; q.forEach(([t, x]) => say(t, x)); }, hits(l) { hits = Array.isArray(l) ? l : []; }, hold(v) { holding = !!v; }, talk() { api.talk(); }, menu() { api.menu(); }, press(id) { api.tell('press', id); }, hover(v) { api.tell('hovered', !!v); },
   landed() { api.tell('thud'); }, back() { act({ do: 'in' }); },
-  home() { out = false; hits = []; holding = false; clearTimeout(pollT); api.tell('avatar', { v: 'in' }); setTimeout(() => { if (!out && win && !win.isDestroyed()) win.hide(); }, 60); },
+  home() { out = false; full = false; hits = []; holding = false; clearTimeout(pollT); api.tell('avatar', { v: 'in' }); setTimeout(() => { if (!out && win && !win.isDestroyed()) win.hide(); }, 60); },
 };
 module.exports = {
-  init(o) { api = o; setInterval(() => { if (!out) return; front(); const a = powerMonitor.getSystemIdleTime() > 240; if (a !== away) { away = a; say('away', a); } }, 5000); },
+  init(o) { api = o; if (process.env.GURU_TEST) globalThis.__guru = module.exports;
+    setInterval(() => { if (!out) return; front(); const a = powerMonitor.getSystemIdleTime() > 240; if (a !== away) { away = a; say('away', a); } }, 5000); },
   isOut: () => out, act, front, message(type, x) { if (Object.hasOwn(from, type)) from[type](x); },
   scene(x) { if (x?.k === 'alert' && box) x.at = x.id === scene?.id ? scene.at : Object.values(rel(screen.getCursorScreenPoint())); scene = x; if (out) say('scene', x); }, level(x) { if (out) say('level', x); }, resize() { if (out) say('size', size()); },
   hide() { hidden = true; if (win && !win.isDestroyed()) win.hide(); }, show() { hidden = false; if (out) front(); },
   screens() { if (!out || !win || win.isDestroyed()) return; place(screen.getDisplayMatching(box)); say('do', { do: 'fit' }); },
-  full(v) { full = !!v; if (!out) return; if (full) win?.hide(); else front(); api.tell('avatar', { v: full ? 'in' : 'out', quick: true }); }, // a full-screen game or film: he keeps out of it, the island still shows what is due
+  full(m) { fullAt = m.full ? near(screen.screenToDipPoint && m.x !== undefined ? screen.screenToDipPoint({ x: m.x, y: m.y }) : { x: m.x ?? box?.x ?? 0, y: m.y ?? box?.y ?? 0 }).id : null; clearTimeout(fullT); if (fullAt === null) cover(); else fullT = setTimeout(cover, 900); }, // a full-screen game or film: he keeps out of it, the island still shows what is due
   stop() { out = false; if (win && !win.isDestroyed()) win.destroy(); },
 };

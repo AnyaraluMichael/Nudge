@@ -60,13 +60,19 @@ static class GuruMedia {
   [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
   [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   // Windows' answer misses borderless games, so also look at the front window: no title bar, covering its whole monitor, and not the desktop itself
   static bool Covers() {
     var h = GetForegroundWindow(); if (h == IntPtr.Zero) return false; var n = new StringBuilder(64); GetClassName(h, n, 64); var c = n.ToString(); if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c.StartsWith("Windows.UI.Core") || c.StartsWith("XamlExplorer") || c == "MultitaskingViewFrame" || c == "ForegroundStaging") return false;
-    Box b; if (!GetWindowRect(h, out b)) return false; var m = new Mon(); m.Size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Mon)); if (!GetMonitorInfo(MonitorFromWindow(h, 2), ref m)) return false;
+    if ((GetWindowLong(h, -20) & 0x080000A0) != 0) return false; uint pid; GetWindowThreadProcessId(h, out pid); try { var who = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); if (who == "guru" || who.Contains("overlay")) return false; } catch { } // overlays, ours included, are not games
+    Box b; if (!GetWindowRect(h, out b)) return false; var m = new Mon(); m.Size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Mon)); if (!GetMonitorInfo(MonitorFromWindow(h, 2), ref m)) return false; midX = (m.All.L + m.All.R) / 2; midY = (m.All.T + m.All.B) / 2;
     return (GetWindowLong(h, -16) & 0xC00000) != 0xC00000 && b.L <= m.All.L && b.T <= m.All.T && b.R >= m.All.R && b.B >= m.All.B;
   }
-  static void Screen() { bool was = false; try { SetProcessDPIAware(); } catch { } for (;;) { int s; bool full = false; try { full = (SHQueryUserNotificationState(out s) == 0 && (s == 2 || s == 3 || s == 4)) || Covers(); } catch { } if (full != was) { was = full; Say("{\"full\":" + (full ? "true" : "false") + "}"); } Thread.Sleep(700); } }
+  static int midX, midY;
+  static void Screen() { // Windows' plain "busy" answer is not used: on a monitor with no taskbar it counts Guru's own see-through window as a full-screen app
+    string was = ""; try { SetProcessDPIAware(); } catch { }
+    for (;;) { int s; bool full = false; try { full = Covers() || (SHQueryUserNotificationState(out s) == 0 && s == 3); } catch { } string now = full ? "{\"full\":true,\"x\":" + midX + ",\"y\":" + midY + "}" : "{\"full\":false}"; if (now != was && !(was == "" && !full)) { was = now; Say(now); } Thread.Sleep(700); }
+  }
   static void Main() {
     Console.OutputEncoding = new UTF8Encoding(false);
     var w = new Thread(Screen); w.IsBackground = true; w.Start();
