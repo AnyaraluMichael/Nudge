@@ -9,7 +9,7 @@ html,body{height:100%;overflow:hidden;background:transparent;user-select:none;co
 button,input{font:inherit;letter-spacing:inherit;color:inherit;background:none;border:0;outline:0}
 button{cursor:pointer}button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 svg.hi{display:block;width:20px;height:20px}
-#shadow{position:absolute;top:12px;left:50%;width:var(--w);height:520px;margin-left:calc(var(--w)/-2);filter:drop-shadow(0 0 .6px rgba(255,255,255,.45)) drop-shadow(0 5px 9px rgba(0,0,0,.28))}
+#shadow{position:absolute;top:12px;left:50%;width:var(--w);height:520px;margin-left:calc(var(--w)/-2);transform:scale(var(--k,1));transform-origin:50% 0;filter:drop-shadow(0 0 .6px rgba(255,255,255,.45)) drop-shadow(0 5px 9px rgba(0,0,0,.28))}
 #island{position:absolute;inset:0;background:#000;clip-path:inset(0px 200px 482px 200px round 0px 0px 18px 18px);transition:clip-path 520ms var(--spring)}
 #island[data-mode=pill]{transition:clip-path 380ms var(--calm)}
 .flare{position:absolute;top:0;left:0;width:14px;height:14px;opacity:0;transition:transform 520ms var(--spring),opacity 160ms ease}[data-mode=pill]>.flare{transition:transform 380ms var(--calm),opacity 160ms ease}.docked>.flare{opacity:1}

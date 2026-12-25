@@ -11,7 +11,7 @@ function make() {
   win.on('close', (e) => { if (!api.quitting()) e.preventDefault(); }); win.loadFile(path.join(__dirname, 'buddy.html'));
 }
 const front = () => { if (win && !win.isDestroyed() && !full && !hidden) { if (!win.isVisible()) { win.showInactive(); sure = 0; } win.setAlwaysOnTop(true, 'screen-saver'); win.moveTop(); } };
-const place = (d) => { box = sheet(d); if (fullAt !== null) setTimeout(cover, 50); if (win && !win.isDestroyed()) { win.setBounds(box); const b = win.getBounds(); if (b.width !== box.width || b.height !== box.height) win.setBounds(box); } }; // twice: moving to a monitor with another scale resizes it once
+const place = (d) => { say('share', api.share(d.bounds)); box = sheet(d); if (fullAt !== null) setTimeout(cover, 50); if (win && !win.isDestroyed()) { win.setBounds(box); const b = win.getBounds(); if (b.width !== box.width || b.height !== box.height) win.setBounds(box); } }; // twice: moving to a monitor with another scale resizes it once
 const near = (p) => screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }), same = (d) => d.workArea.x === box.x && d.workArea.y === box.y;
 let sure = 0, lastHand = '';
 function grip(v) { const n = Date.now(); if (v !== through || n - sure > 500) { through = v; sure = n; win.setIgnoreMouseEvents(v); } } // said again now and then, in case Windows forgot
@@ -37,7 +37,7 @@ const sheet = (d) => { const a = d.workArea, b = d.bounds; return { ...a, height
 const size = () => ({ tiny: .34, small: .5, normal: .67, big: 1 }[api.settings().avatarSize] || .5);
 function enter(then) { // the notch melts first, then he drops out of it
   if (out) return then && say('do', then); const n = api.notch(), d = screen.getDisplayNearestPoint({ x: Math.round(n.x), y: Math.round(n.y) }); out = true; hidden = false; full = false; box = sheet(d); if (fullAt !== null) setTimeout(cover, 2500); make(); win.setBounds(box);
-  api.tell('avatar', { v: 'out' }); setTimeout(() => { if (!out) return; front(); say('enter', { from: rel(n), size: size(), then }); if (scene) say('scene', scene); poll(); }, 330);
+  api.tell('avatar', { v: 'out' }); setTimeout(() => { if (!out) return; front(); say('enter', { from: rel(n), size: size(), k: api.share(d.bounds), then }); if (scene) say('scene', scene); poll(); }, 330);
 }
 const home = () => rel(api.notch());
 function act(c) {

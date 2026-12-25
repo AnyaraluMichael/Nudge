@@ -5,6 +5,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(Math.max(a, b), v));
 let W = innerWidth, H = innerHeight, Z = 5, sizing = 1, t = 0, scene = null, own = null, ownT, away = false, hop0 = 0, notch = { x: W / 2, y: 0 }, level = 0;
 const b = { on: false, x: W / 2, y: H * .7, z: 0, vz: 0, d: 0, want: 0, turnT: 0, spin: 0, spinT: 0, mode: 'idle', frame: 0, ft: 0, wave: 0, crouch: 0, blink: 2, shut: 0, vx: 0, dust: [], to: null, then: null, hero: 0, heroic: false, leaving: 0, stroll: false, strollT: 3, dance: 0, hand: null };
 const fall = () => 2500 * (b.heroic || b.leaving ? Math.max(Z / 6, H / 1080) : Z / 6); // a long drop takes the same time however small he is
+let K = 1; const bubbleSize = (v) => { if (v) { K = v; box.style.setProperty('--k', v); } };
 const k = () => Z / 6; // everything was tuned at 6 screen pixels to one of his
 function measure() { W = innerWidth; H = innerHeight; const r = devicePixelRatio; Z = Math.max(2, Math.round(6 * Math.min(H * r / 1016, W * r / 1920) * sizing)) / r; for (const [c, w, h] of [[me, 46, 50], [shade, 26, 4], [dustC, 60, 14]]) { c.style.width = w * Z + 'px'; c.style.height = h * Z + 'px'; } b.x = clamp(b.x, 13 * Z, W - 13 * Z); b.y = clamp(b.y, 38 * Z, H - Z * 2); last = ''; }
 
@@ -49,7 +50,7 @@ function draw() {
   const p = pose(), key = JSON.stringify(p); if (key !== last) { last = key; cx.clearRect(0, 0, 46, 50); cx.putImageData(image(p), 0, 0); }
   const X = snap(b.x - 23 * Z), Y = snap(b.y - b.z - 44 * Z), pos = X + ',' + Y + ',' + Z + ',' + Math.round(b.z); if (pos !== lastPos) { lastPos = pos; me.style.transform = `translate(${X}px,${Y}px)`; const q = clamp(1 - b.z / (700 * k()), .35, 1); shade.style.transform = `translate(${snap(b.x - 13 * Z * q)}px,${snap(b.y - 2 * Z)}px) scale(${q},1)`; seat(); }
   if (b.dust.length || dustC.dataset.on) { dx.clearRect(0, 0, 60, 14); dustC.dataset.on = b.dust.length ? 1 : ''; for (const q of b.dust) { dx.fillStyle = `rgba(255,255,255,${.85 * (1 - q.l / .42)})`; const s = q.l < .2 ? 2 : 1; dx.fillRect(Math.round(q.x), Math.round(q.y) - 1, s, s); } if (b.dust[0]) dustC.style.transform = `translate(${snap(b.dust[0].gx - 30 * Z)}px,${snap(b.dust[0].gy - 11 * Z)}px)`; }
-  const now = performance.now(); if (now - hitT > 80) { hitT = now; const l = [[b.x - 11 * Z, b.y - b.z - 34 * Z, 22 * Z, 35 * Z]]; if (box.classList.contains('on')) l.push([bx, by, box.offsetWidth, box.offsetHeight]); const s = JSON.stringify(l.map((r) => r.map(Math.round))); if (s !== lastHit || now - saidT > 1000) { lastHit = s; saidT = now; nudge.send('av', 'hits', JSON.parse(s)); } }
+  const now = performance.now(); if (now - hitT > 80) { hitT = now; const l = [[b.x - 11 * Z, b.y - b.z - 34 * Z, 22 * Z, 35 * Z]]; if (box.classList.contains('on')) l.push([bx, by, box.offsetWidth * K, box.offsetHeight * K]); const s = JSON.stringify(l.map((r) => r.map(Math.round))); if (s !== lastHit || now - saidT > 1000) { lastHit = s; saidT = now; nudge.send('av', 'hits', JSON.parse(s)); } }
 }
 let lastT = 0, loopT = 0, raf = 0; const busy = () => b.mode !== 'idle' || b.d !== b.want || b.spin || b.crouch > 0 || b.hero > 0 || b.dust.length || b.wave > 0 || b.dance > 0;
 function loop() { raf = 0; if (!b.on) return; const n = performance.now(); let e = Math.min(.12, (n - lastT) / 1000); lastT = n; while (e > 0 && b.on) { step(Math.min(e, 1 / 120)); e -= 1 / 120; } if (!b.on) return; draw(); next(); }
@@ -59,7 +60,7 @@ const wake = () => { if (b.on && !raf) { clearTimeout(loopT); lastT = Math.max(l
 /* ---------- his bubble: whatever the island would have shown ---------- */
 let bx = 0, by = 0, shown = ''; $('bars').hidden = false;
 function seat() { // beside his head, on whichever side has room
-  if (!box.classList.contains('on')) return; const w = box.offsetWidth, h = box.offsetHeight, timer = box.classList.contains('timer'), up = b.wave > 0 || scene?.k === 'alert' || own ? 15 : 12, flip = b.x + up * Z + w > W - 8; bx = snap(clamp(flip ? b.x - 12 * Z - w : b.x + up * Z, 8, W - w - 8)); by = snap(clamp(b.y - b.z - (timer ? 32 : 30) * Z - h + 10 * Z * .4, 8, H - h - 8)); box.classList.toggle('flip', flip); box.style.translate = `${bx}px ${by}px`;
+  if (!box.classList.contains('on')) return; const uw = box.offsetWidth, uh = box.offsetHeight, w = uw * K, h = uh * K, timer = box.classList.contains('timer'), up = b.wave > 0 || scene?.k === 'alert' || own ? 15 : 12, flip = b.x + up * Z + w > W - 8; bx = snap(clamp(flip ? b.x - 12 * Z - w : b.x + up * Z, 8, W - w - 8)); by = snap(clamp(b.y - b.z - (timer ? 32 : 30) * Z - h + 10 * Z * .4, 8, H - h - 8)); box.classList.toggle('flip', flip); box.style.translate = `${flip ? bx + w - uw : bx}px ${by + h - uh}px`; // it grows from the corner beside him
 }
 function bubble() {
   const s = b.leaving || b.mode === 'held' ? null : scene?.k ? scene : own, key = s ? JSON.stringify(s) : ''; if (key === shown) return; const was = shown; shown = key; box.classList.toggle('on', !!s); if (!s) return;
@@ -83,9 +84,9 @@ function command(c) {
   else if (a === 'spin') { b.spin = calm.matches ? 0 : 16; b.spinT = 0; } else if (a === 'jump') hop(900, 0); else if (a === 'dance') b.dance = .03 * 120; else if (a === 'wave') { face(0); b.wave = 2.4; } else if (a === 'fit') measure(); wake();
 }
 nudge.on((type, x) => {
-  if (type === 'enter') { sizing = x.size; notch = x.from; measure(); Object.assign(b, { on: true, x: clamp(notch.x, 14 * Z, W - 14 * Z), d: 0, want: 0, leaving: 0, stroll: false, dance: 0, wave: 0, crouch: 0, hero: 0, heroic: true, dust: [], after: null }); b.y = clamp(Math.max(H * .7, notch.y + 70 * Z), 40 * Z, H - 4 * Z); b.z = b.y - notch.y - 14 * Z; for (const c of [me, shade, dustC]) c.style.visibility = 'visible'; lastT = performance.now(); last = lastPos = lastHit = ''; hop(0, 16, () => { face(0); if (x.then) command(x.then); }); draw(); bubble(); wake(); }
+  if (type === 'enter') { bubbleSize(x.k); sizing = x.size; notch = x.from; measure(); Object.assign(b, { on: true, x: clamp(notch.x, 14 * Z, W - 14 * Z), d: 0, want: 0, leaving: 0, stroll: false, dance: 0, wave: 0, crouch: 0, hero: 0, heroic: true, dust: [], after: null }); b.y = clamp(Math.max(H * .7, notch.y + 70 * Z), 40 * Z, H - 4 * Z); b.z = b.y - notch.y - 14 * Z; for (const c of [me, shade, dustC]) c.style.visibility = 'visible'; lastT = performance.now(); last = lastPos = lastHit = ''; hop(0, 16, () => { face(0); if (x.then) command(x.then); }); draw(); bubble(); wake(); }
   else if (type === 'leave') leave(x); else if (type === 'do') command(x); else if (type === 'away') { away = x; wake(); } else if (type === 'size') { sizing = x; measure(); wake(); }
-  else if (type === 'moved') { b.x += x.dx; b.y += x.dy; notch = { x: notch.x + x.dx, y: notch.y + x.dy }; if (b.hand) b.hand = [b.hand[0] + x.dx, b.hand[1] + x.dy]; wake(); } else if (type === 'hand') { if (press?.on) { b.hand = x; wake(); } }
+  else if (type === 'share') { bubbleSize(x); seat(); } else if (type === 'moved') { b.x += x.dx; b.y += x.dy; notch = { x: notch.x + x.dx, y: notch.y + x.dy }; if (b.hand) b.hand = [b.hand[0] + x.dx, b.hand[1] + x.dy]; wake(); } else if (type === 'hand') { if (press?.on) { b.hand = x; wake(); } }
   else if (type === 'level') { const l = [...$('bars').children]; l.forEach((i, n) => { i.style.transform = `scaleY(${.16 + .84 * (x[x.length - l.length + n] || 0)})`; }); }
   else if (type === 'scene') {
     const was = scene; music = !!x?.music; scene = x?.k ? x : null; if (scene) { away = false; if (b.mode === 'idle' && !b.hero) face(0); if (scene.k !== 'timer') { clearTimeout(ownT); own = null; } }

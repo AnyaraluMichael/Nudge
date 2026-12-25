@@ -57,7 +57,7 @@ function drawAlert() {
   $('aMore').textContent = r.length > 1 ? `${r.length} due` : '';
   $('aTitle').textContent = t.title;
 }
-let last = '', docked = true, out = false, outT = 0, told = '', hovered = false;
+let scale = 1, last = '', docked = true, out = false, outT = 0, told = '', hovered = false;
 /* ---------- when the avatar is out he does the showing: this passes on what the island would have said ---------- */
 function mirrorOut() {
   if (!out) return; const m = mode(), tx = (id) => $(id).textContent.trim(); let x = null;
@@ -147,11 +147,11 @@ addEventListener('contextmenu', (e) => { e.preventDefault(); nudge.send('menu');
 /* ---------- drag rows into your own order ---------- */
 $('list').addEventListener('pointerdown', (e) => {
   const h = e.target.closest('.handle'); if (!h || e.button) return; e.preventDefault();
-  const list = $('list'), li = h.closest('li'), rows = [...list.children], from = rows.indexOf(li), H = li.offsetHeight, y0 = e.clientY, s0 = list.scrollTop; let to = from;
+  const list = $('list'), li = h.closest('li'), rows = [...list.children], from = rows.indexOf(li), H = li.offsetHeight, y0 = e.clientY, k = scale, s0 = list.scrollTop; let to = from;
   sorting = true; list.classList.add('sorting'); li.classList.add('lift'); h.setPointerCapture(e.pointerId);
   const move = (v) => {
     const r = list.getBoundingClientRect(); if (v.clientY > r.bottom - 24) list.scrollTop += 6; else if (v.clientY < r.top + 24) list.scrollTop -= 6;
-    const dy = Math.max(-from * H, Math.min((rows.length - 1 - from) * H, v.clientY - y0 + list.scrollTop - s0)); li.style.transform = `translateY(${dy}px)`;
+    const dy = Math.max(-from * H, Math.min((rows.length - 1 - from) * H, (v.clientY - y0) / k + list.scrollTop - s0)); li.style.transform = `translateY(${dy}px)`;
     to = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / H)));
     rows.forEach((x, i) => { if (x !== li) x.style.transform = i > from && i <= to ? `translateY(${-H}px)` : i < from && i >= to ? `translateY(${H}px)` : ''; });
   };
@@ -286,6 +286,7 @@ nudge.on((type, x) => {
   else if (type === 'obeyed') { release(); voice = null; heard = null; clearTimeout(heardT); nudge.send('voice', 'idle'); draw(); }
   else if (type === 'press') { if (x === 'snooze') document.querySelector('[data-snooze="10"]').click(); else if (['done', 'hMore', 'hUndo', 'vStop', 'vCancel'].includes(x)) $(x).click(); }
   else if (type === 'thud') thud();
+  else if (type === 'scale') { scale = x; $('shadow').style.setProperty('--k', x); }
   else if (type === 'hovered') hovered = x;
   else if (type === 'dock') { docked = !!x; layout(); }
   else if (type === 'show') { release(); voice = null; nudge.send('voice', 'idle'); setOpen(true, false, x.show); }

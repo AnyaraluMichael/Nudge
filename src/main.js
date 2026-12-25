@@ -52,8 +52,8 @@ function finish(id) {
   commit();
 }
 const on = {
-  ready() { place(true); tell('dock', docked); life.resend(); win.showInactive(); top(); tell('state', state()); tick(); if (db.tasks.some((t) => t.ringing)) tell('ring', state()); },
-  size(s) { size = s; place(s.instant); },
+  ready() { place(true); tell('scale', K); tell('dock', docked); life.resend(); win.showInactive(); top(); tell('state', state()); tick(); if (db.tasks.some((t) => t.ringing)) tell('ring', state()); },
+  size(s) { raw = s; size = { ...s, w: s.w * K, h: s.h * K }; place(s.instant); },
   add({ title, due, repeat, text, id }) {
     const old = db.tasks.find((x) => x.id === id), now = Date.now();
     const t = { id: id || crypto.randomUUID(), title, text, due, repeat, snooze: null, ringing: false, touched: now };
@@ -169,9 +169,12 @@ function wakeUp() {
 const spot = (w) => { const a = (cur ? area(cur) : screen.getPrimaryDisplay().workArea); home = { x: a.x + a.width * w, y: a.y }; db.settings.pos = home; save(); show(); place(); };
 const area = (p) => screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea;
 const clamp = (v, a, b) => Math.max(a, Math.min(Math.max(a, b), v));
-const fit = (p) => { const a = area(p); const m = 22, y = clamp(p.y, a.y, a.y + a.height - size.h - 8); return { x: clamp(p.x, a.x + size.w / 2 + m, a.x + a.width - size.w / 2 - m), y: y - a.y < 9 ? a.y : y }; };
+let raw = { w: 200, h: 44, mode: 'pill' }, K = 1; // the same share of every screen, whatever its size or Windows' scaling
+const share = (a) => Math.round(clamp(Math.min(a.width / 1728, a.height / 972), .85, 2) * 100) / 100;
+function measure(p) { const k = share(screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).bounds); if (k === K) return; K = k; size = { ...raw, w: raw.w * K, h: raw.h * K }; tell('scale', K); }
+const fit = (p) => { measure(p); const a = area(p); const m = 22 * K, y = clamp(p.y, a.y, a.y + a.height - size.h - 8); return { x: clamp(p.x, a.x + size.w / 2 + m, a.x + a.width - size.w / 2 - m), y: y - a.y < 9 ? a.y : y }; };
 const dock = (p) => { const v = p.y - area(p).y < 1; if (v !== docked) { docked = v; tell('dock', v); } };
-function put(p) { cur = p; dock(p); win.setBounds({ x: Math.round(p.x - WIN_W / 2), y: Math.round(p.y - TOP), width: WIN_W, height: WIN_H }); }
+function put(p) { cur = p; dock(p); const w = Math.round(WIN_W * K / 2) * 2; win.setBounds({ x: Math.round(p.x - w / 2), y: Math.round(p.y - TOP), width: w, height: Math.round(WIN_H * K) }); }
 let anim, vel = { x: 0, y: 0 };
 function glide(to) { // critically damped spring; retargets from wherever it is
   clearInterval(anim); let last = performance.now(); const k = 300, c = 2 * Math.sqrt(k);
@@ -276,7 +279,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_w, p, cb) => cb(p === 'media')); session.defaultSession.setPermissionCheckHandler((_w, p) => p === 'media');
   if (db.settings.startup === null) startup(true);
   win = new BrowserWindow({ width: WIN_W, height: WIN_H, show: false, frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false, thickFrame: false, alwaysOnTop: true, title: 'Guru', ...(process.platform === 'win32' ? { type: 'toolbar' } : {}), webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false } });
-  avatar.init({ tell, notch: () => cur || home, settings: () => db.settings, talk: () => { show(); tell('talk'); }, menu: () => on.menu(), quitting: () => quitting });
+  avatar.init({ tell, share, notch: () => cur || home, settings: () => db.settings, talk: () => { show(); tell('talk'); }, menu: () => on.menu(), quitting: () => quitting });
   life.init({ tell, db, save, onFull: (v) => avatar.full(v), onTimer(t) { const now = Date.now(); db.tasks.push({ id: crypto.randomUUID(), title: t.label ? `${t.label}: time’s up` : 'Time’s up', text: t.label || 'Timer', due: now, repeat: null, snooze: null, ringing: false, touched: now, timer: true }); } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.on('render-process-gone', () => { if (!quitting) win.reload(); });
