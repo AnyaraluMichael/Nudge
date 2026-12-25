@@ -61,7 +61,7 @@ let scale = 1, last = '', docked = true, out = false, outT = 0, told = '', hover
 /* ---------- when the avatar is out he does the showing: this passes on what the island would have said ---------- */
 function mirrorOut() {
   if (!out) return; const m = mode(), tx = (id) => $(id).textContent.trim(); let x = null;
-  if (m === 'voice') x = { k: 'voice', head: tx('vText'), btns: voice.stage === 'listen' ? [{ id: 'vStop', label: 'Done', main: true }, { id: 'vCancel', label: 'Cancel' }] : [{ id: 'vCancel', label: 'Cancel' }] };
+  if (m === 'voice') x = { k: 'voice', woken: !!voice.woken, head: tx('vText'), btns: voice.stage === 'listen' ? [{ id: 'vStop', label: 'Done', main: true }, { id: 'vCancel', label: 'Cancel' }] : [{ id: 'vCancel', label: 'Cancel' }] };
   else if (m === 'heard') x = { k: 'heard', head: tx('hHead') === 'Guru' ? '' : tx('hHead'), say: tx('hSay'), items: [...$('hList').children].map((l) => { const b = l.querySelector('b'), s = l.querySelector('span'), i = l.querySelector('i'); return b ? { b: (i ? i.textContent + ': ' : '') + b.textContent, s: s?.textContent || '', plain: !!s?.classList.contains('plain') } : { s: l.textContent, plain: true }; }), btns: [...(heard.ask || heard.settings || heard.update ? [{ id: 'hMore', label: tx('hMore'), main: true }] : []), ...($('hUndo').hidden ? [] : [{ id: 'hUndo', label: tx('hUndo') }])] };
   else if (m === 'alert') x = { k: 'alert', id: $('alert').dataset.id, head: tx('aTitle'), side: tx('aMore'), say: tx('aWhen'), btns: [{ id: 'done', label: 'Done', main: true }, { id: 'snooze', label: '+10 min' }] };
   else if (m === 'pill') x = deck.brief(); else x = { music: false };
@@ -93,7 +93,7 @@ function layout(instant) {
 }
 function draw(instant) {
   wide = wideNow() && !S.photo; document.body.classList.toggle('wide', wide); avatar.classList.toggle('is-23', wide); avatar.classList.toggle('light', S.settings.look === 'light');
-  drawPanel(); drawPill(); drawHint(); drawAlert(); layout(instant);
+  document.body.classList.toggle('wakes', !!S.settings.wake); drawPanel(); drawPill(); drawHint(); drawAlert(); layout(instant);
   avatar.classList.toggle('sleep', !S.tasks.length && mode() === 'pill');
   const s = S.settings, root = document.documentElement.style;
   if (s.color) { root.setProperty('--skin', s.color[0]); root.setProperty('--face', s.color[1]); }
@@ -166,12 +166,17 @@ $('list').addEventListener('pointerdown', (e) => {
 const BARS = 22; $('bars').innerHTML = '<i></i>'.repeat(BARS); const bars = [...$('bars').children];
 let levels = new Array(BARS).fill(0), heardT;
 /* one microphone, shared by "Hey Guru" and dictation */
+const tidy = (l) => l.replace(/^(?:Default|Communications) - /, '').replace(/ \([0-9a-f]{4}:[0-9a-f]{4}\)$/i, '').trim();
+let micName = ''; async function listMics(stream) { micName = tidy(stream.getAudioTracks()[0]?.label || ''); const l = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter((d) => d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== 'communications').map((d) => tidy(d.label)).filter(Boolean); nudge.send('mics', { list: [...new Set(l)], now: micName }); }
+let loud = 0, soundAt = 0; // how strongly sound is reaching the microphone, for the little light
+function hearSound(data) { let e = 0; for (const x of data) e += x * x; const v = Math.min(1, Math.max(0, Math.sqrt(e / data.length) * 7 - .06)); loud = Math.max(v, loud * .72); const q = loud < .05 ? 0 : Math.round(loud * 10) / 10; if (q !== soundAt) { soundAt = q; if (out) nudge.send('sound', q); $('pillMic').style.setProperty('--l', q); } return v; }
 let mic = null, micOpening = null; const RING = 36, recent = [];
 async function openMic() {
   heardAt = Date.now(); if (mic) return mic; if (micOpening) return micOpening;
   return micOpening = (async () => {
     let stream; try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
+      const want = S.settings.micName, dev = want && (await navigator.mediaDevices.enumerateDevices()).find((d) => d.kind === 'audioinput' && tidy(d.label) === want);
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { ...(dev ? { deviceId: { exact: dev.deviceId } } : {}), channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true } }); listMics(stream);
       const ctx = new AudioContext({ sampleRate: 16000 }); await ctx.audioWorklet.addModule('mic-worklet.js');
       const node = new AudioWorkletNode(ctx, 'mic', { numberOfOutputs: 0 }), m = { stream, ctx }; ctx.createMediaStreamSource(stream).connect(node); node.port.onmessage = ({ data }) => { if (mic === m) onAudio(data); };
       stream.getAudioTracks()[0].onended = () => { if (mic === m) { closeMic(); setTimeout(armWake, 1500); } }; mic = m; return m;
@@ -180,7 +185,7 @@ async function openMic() {
 }
 /* say so when "Hey Guru" can't work, instead of failing quietly */
 let micBad = '', peak = 0, peakAt = Date.now();
-function micState(problem) { if (problem === micBad) return; micBad = problem; const b = $('pillMic'); b.classList.toggle('bad', !!problem); b.title = problem || 'Speak'; nudge.send('mic', problem); }
+function micState(problem) { if (problem === micBad) return; micBad = problem; const b = $('pillMic'); b.classList.toggle('bad', !!problem); b.title = problem || 'Speak'; nudge.send('mic', problem); if (problem && !out && !voice && !heard && !open && S.settings.wake) showHeard('I can’t hear you', '', false, true, problem); }
 function closeMic() { const m = mic; mic = null; recent.length = 0; m?.stream.getTracks().forEach((t) => t.stop()); m?.ctx.close(); }
 async function armWake() { // keep listening for the phrase, quietly retry if there is no microphone
   if (!S.settings.wake) { micState(''); if (!voice) closeMic(); return; } try { await openMic(); peak = 0; peakAt = Date.now(); micState(''); if (!S.settings.wake && !voice) closeMic(); } catch (e) { micState(e.name === 'NotFoundError' ? 'No microphone found' : 'Windows is blocking the microphone'); }
@@ -191,16 +196,23 @@ setInterval(() => { if (mic && !micOpening && Date.now() - heardAt > 6000) { hea
 function onAudio(data) {
   heardAt = Date.now();
   recent.push(data); if (recent.length > RING) recent.shift();
-  for (const x of data) if (x > peak) peak = x; if (peak > 1e-4) { micState(''); if (Date.now() - peakAt > 10000) { peak = 0; peakAt = Date.now(); } } else if (Date.now() - peakAt > 10000) micState('The microphone is silent. Is it muted?');
-  const v = voice; if (!v) { if (S.settings.wake) nudge.send('wakeAudio', data); return; }
+  for (const x of data) if (x > peak) peak = x; if (peak > 1e-4) { micState(''); if (Date.now() - peakAt > 10000) { peak = 0; peakAt = Date.now(); } } else if (Date.now() - peakAt > 60000) micState('The microphone is silent. Is it muted?');
+  const v = voice, l = hearSound(data); if (v?.stage === 'test') { v.top = Math.max(v.top, l); levels.push(l); levels.shift(); if (out) nudge.send('avLevel', levels.slice(-14)); bars.forEach((b, i) => { b.style.transform = `scaleY(${.14 + .86 * levels[i]})`; }); if (S.settings.wake) nudge.send('wakeAudio', data); return; }
+  if (!v) { if (S.settings.wake) nudge.send('wakeAudio', data); return; }
   if (v.stage !== 'listen') return; nudge.send('audio', data);
   let e = 0; for (const x of data) e += x * x; levels.push(Math.min(1, Math.sqrt(e / data.length) * 5)); levels.shift();
   if (out) nudge.send('avLevel', levels.slice(-14)); bars.forEach((b, i) => { b.style.transform = `scaleY(${.14 + .86 * levels[i]})`; }); if (Date.now() - v.t0 > 9e4) stopVoice();
 }
+let testT; // say the phrase and see for yourself whether it gets through
+async function hearingTest() {
+  if (voice) return; clearTimeout(heardT); heard = null; if (!S.settings.wake) return showHeard('Listening is off', '', false, false, 'Right-click me, choose Wake phrase, then Listening.');
+  const v = voice = { stage: 'test', top: 0 }; $('voice').classList.remove('thinking'); $('vText').textContent = `Say “${S.settings.call || 'Hey Michael'}”`; levels.fill(0); draw(); try { await openMic(); } catch {}
+  clearTimeout(testT); testT = setTimeout(() => { if (voice !== v) return; voice = null; const m = micName ? `I’m using “${micName}”.` : ''; v.top < .06 ? showHeard('I heard nothing at all', '', false, true, `${m} Check it isn’t muted, or pick another one: right-click me, then Microphone.`) : showHeard('I hear you, but missed my name', '', false, false, `Sound is coming through. ${m} Come a little closer or turn the music down, or choose Wake phrase, then “Listening, extra sensitive”.`); }, 15000);
+}
 async function startVoice(woken) {
-  woken = woken === true; if (voice) return voice.stage === 'listen' && !woken ? stopVoice() : null;
+  woken = woken === true; if (voice?.stage === 'test') { voice = null; clearTimeout(testT); if (woken) { pop(); showHeard('I heard you', '', false, false, 'That’s all it takes. Say it any time and I’ll jump.'); } else draw(); return; } if (voice) return voice.stage === 'listen' && !woken ? stopVoice() : null;
   clearTimeout(heardT); heard = null; linking = false; const v = voice = { stage: 'listen', woken, t0: Date.now() };
-  $('vText').textContent = 'Listening'; $('voice').classList.remove('thinking'); levels.fill(0); bars.forEach((b) => { b.style.transform = ''; });
+  $('vText').textContent = woken ? 'Yes, Michael?' : 'Listening'; if (woken) pop(); $('voice').classList.remove('thinking'); levels.fill(0); bars.forEach((b) => { b.style.transform = ''; });
   avatar.classList.remove('ringing', 'glad-now', 'sleep'); avatar.classList.add('hearing');
   nudge.send('voice', 'start', woken ? recent.slice() : null); draw(); // after the phrase, keep the last second so nothing you said is lost
   try { await openMic(); v.t0 = Date.now(); if (voice !== v && !S.settings.wake) closeMic(); }
@@ -209,6 +221,7 @@ async function startVoice(woken) {
 function release() { if (!S.settings.wake) closeMic(); avatar.classList.remove('hearing'); }
 function stopVoice(cancel) {
   const v = voice; if (!v) return; release();
+  if (v.stage === 'test') { clearTimeout(testT); voice = null; return draw(); }
   if (cancel) { if (v.stage === 'think') nudge.send('stopThinking'); voice = null; nudge.send('voice', 'cancel'); return draw(); }
   if (v.stage !== 'listen') return; v.stage = 'think'; $('vText').textContent = 'Writing it down'; $('voice').classList.add('thinking'); bars.forEach((b, i) => { b.style.transform = ''; b.style.animationDelay = `${i * 40}ms`; }); nudge.send('voice', 'stop'); mirrorOut();
 }
@@ -300,6 +313,7 @@ nudge.on((type, x) => {
   else if (type === 'ring') { S = x; clearTimeout(heardT); heard = null; if (open && !input.value.trim()) setOpen(false); draw(); ring(); }
   else if (type === 'quiet') avatar.classList.remove('ringing');
   else if (type === 'open') setOpen(x.v ?? !open, true, 'tasks');
+  else if (type === 'test') hearingTest();
   else if (type === 'talk') startVoice(x?.woken);
   else if (type === 'level') onLevel(x);
   else if (type === 'text') onText(x.text);

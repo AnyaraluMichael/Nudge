@@ -1,6 +1,6 @@
 // The avatar's own window: a see-through sheet over the screen he is on. Clicks pass through everything but him and his bubble.
 const { BrowserWindow, screen, powerMonitor } = require('electron'), path = require('path');
-let win = null, box = null, out = false, ready = false, queue = [], hits = [], holding = false, through = true, pollT, api, away = false, scene = null, full = false, hidden = false;
+let win = null, box = null, out = false, ready = false, queue = [], hits = [], holding = false, through = true, pollT, api, away = false, scene = null, ear = { state: 'off' }, full = false, hidden = false;
 const say = (type, x) => { if (win && !win.isDestroyed() && ready) win.webContents.send('nudge', type, x); else queue.push([type, x]); };
 const rel = (p) => ({ x: p.x - box.x, y: p.y - box.y });
 function make() {
@@ -37,7 +37,7 @@ const sheet = (d) => { const a = d.workArea, b = d.bounds; return { ...a, height
 const size = () => ({ tiny: .34, small: .5, normal: .67, big: 1 }[api.settings().avatarSize] || .5);
 function enter(then) { // the notch melts first, then he drops out of it
   if (out) return then && say('do', then); const n = api.notch(), d = screen.getDisplayNearestPoint({ x: Math.round(n.x), y: Math.round(n.y) }); out = true; hidden = false; full = false; box = sheet(d); if (fullAt !== null) setTimeout(cover, 2500); make(); win.setBounds(box);
-  api.tell('avatar', { v: 'out' }); setTimeout(() => { if (!out) return; front(); say('enter', { from: rel(n), size: size(), k: api.share(d.bounds), then }); if (scene) say('scene', scene); poll(); }, 330);
+  api.tell('avatar', { v: 'out' }); setTimeout(() => { if (!out) return; front(); say('enter', { from: rel(n), size: size(), k: api.share(d.bounds), then }); say('ear', ear); if (scene) say('scene', scene); poll(); }, 330);
 }
 const home = () => rel(api.notch());
 function act(c) {
@@ -48,7 +48,7 @@ function act(c) {
   if (!out) { if (c.do === 'here') { const n = api.notch(), nd = screen.getDisplayNearestPoint({ x: Math.round(n.x), y: Math.round(n.y) }).workArea; x.at = [x.at[0] + box.x - nd.x, x.at[1] + box.y - nd.y]; } return enter(x); } say('do', x);
 }
 const from = { // messages from his window
-  ready() { ready = true; const q = queue; queue = []; q.forEach(([t, x]) => say(t, x)); }, hits(l) { hits = Array.isArray(l) ? l : []; }, hold(v) { holding = !!v; }, talk() { api.talk(); }, menu() { api.menu(); }, press(id) { api.tell('press', id); }, hover(v) { api.tell('hovered', !!v); },
+  ready() { ready = true; const q = queue; queue = []; q.forEach(([t, x]) => say(t, x)); }, hits(l) { hits = Array.isArray(l) ? l : []; }, hold(v) { holding = !!v; }, talk() { api.talk(); }, menu() { api.menu(); }, press(id) { id === 'micSettings' ? api.micSettings() : api.tell('press', id); }, hover(v) { api.tell('hovered', !!v); },
   landed() { api.tell('thud'); }, back() { act({ do: 'in' }); },
   home() { out = false; full = false; hits = []; holding = false; clearTimeout(pollT); api.tell('avatar', { v: 'in' }); setTimeout(() => { if (!out && win && !win.isDestroyed()) win.hide(); }, 60); },
 };
@@ -56,7 +56,7 @@ module.exports = {
   init(o) { api = o; if (process.env.GURU_TEST) globalThis.__guru = module.exports;
     setInterval(() => { if (!out) return; front(); const a = powerMonitor.getSystemIdleTime() > 240; if (a !== away) { away = a; say('away', a); } }, 5000); },
   isOut: () => out, act, front, message(type, x) { if (Object.hasOwn(from, type)) from[type](x); },
-  scene(x) { if (x?.k === 'alert' && box) x.at = x.id === scene?.id ? scene.at : Object.values(rel(screen.getCursorScreenPoint())); scene = x; if (out) say('scene', x); }, level(x) { if (out) say('level', x); }, resize() { if (out) say('size', size()); },
+  scene(x) { if (x?.k === 'alert' && box) x.at = x.id === scene?.id ? scene.at : Object.values(rel(screen.getCursorScreenPoint())); scene = x; if (out) say('scene', x); }, ear(x) { ear = x; if (out) say('ear', x); }, sound(x) { if (out) say('sound', x); }, level(x) { if (out) say('level', x); }, resize() { if (out) say('size', size()); },
   hide() { hidden = true; if (win && !win.isDestroyed()) win.hide(); }, show() { hidden = false; if (out) front(); },
   screens() { if (!out || !win || win.isDestroyed()) return; place(screen.getDisplayMatching(box)); say('do', { do: 'fit' }); },
   full(m) { fullAt = m.full ? near(screen.screenToDipPoint && m.x !== undefined ? screen.screenToDipPoint({ x: m.x, y: m.y }) : { x: m.x ?? box?.x ?? 0, y: m.y ?? box?.y ?? 0 }).id : null; clearTimeout(fullT); if (fullAt === null) cover(); else fullT = setTimeout(cover, 900); }, // a full-screen game or film: he keeps out of it, the island still shows what is due

@@ -29,7 +29,7 @@ const tell = (type, x) => win && !win.isDestroyed() && win.webContents.send('nud
 const commit = () => { save(); tell('state', state()); trayTip(); };
 
 /* ---------- reminders ---------- */
-let micProblem = '', talking = false, keyOk = false, thought = 0, waiting = null;
+let mics = [], micNow = '', micProblem = '', talking = false, keyOk = false, thought = 0, waiting = null;
 const FILL = "(?:[\\s,.!]+(?:please|guru|nudge|thanks|thank you|yes|do it|do that|go ahead|go on|that'?s fine|sure|okay|no|don'?t|leave it|cancel|it))*\\W*$";
 const YES = new RegExp(`^\\W*(?:yes|yeah|yep|yup|sure|okay|ok|do it|do that|go ahead|go on|please do|confirm)${FILL}`, 'i'), NO = new RegExp(`^\\W*(?:no|nope|don'?t|cancel|stop|leave it|never ?mind)${FILL}`, 'i');
 const hold = (list) => { if (!list?.length) return null; waiting = { list, at: Date.now() }; return list.map((a) => a.label); };
@@ -104,7 +104,7 @@ const on = {
   signIn() { brain.openSignIn(); },
   getCode() { shell.openExternal('https://code.claude.com/docs/en/quickstart'); },
   applyUpdate() { if (update.state !== 'ready') return; save(); quitting = true; updater.quitAndInstall(true, true); },
-  mic(x) { micProblem = x; }, av(type, x) { avatar.message(type, x); }, avScene(x) { avatar.scene(x); }, avLevel(x) { avatar.level(x); }, avOut() { avatar.act({ do: 'out' }); },
+  mic(x) { micProblem = x; hearing(); }, mics({ list, now }) { mics = list; micNow = now; hearing(); }, sound(x) { avatar.sound(x); }, av(type, x) { avatar.message(type, x); }, avScene(x) { avatar.scene(x); }, avLevel(x) { avatar.level(x); }, avOut() { avatar.act({ do: 'out' }); },
   media({ do: what, x }) { life.control(what, x); },
   timer({ do: what, x }) { life.timerDo(what, x); },
   battery(b) { life.setBattery(b); }, stats() { life.stats(); },
@@ -150,13 +150,14 @@ function ears() {
   clearTimeout(restT); restT = setTimeout(() => { const c = child; child = null; c?.kill(); }, 60 * MIN); if (db.settings.wake) clearTimeout(restT);
   if (child) return child;
   const c = child = utilityProcess.fork(path.join(__dirname, 'ears.js'), [app.isPackaged ? path.join(process.resourcesPath, 'voice') : path.join(__dirname, '..', 'voice')], { serviceName: 'Guru speech' });
-  c.on('message', (m) => { if (m.type === 'checked') { if (NAMED[phrase().id].test(m.text)) woke(); return; } if (m.type === 'text' || m.type === 'error') setTimeout(() => { talking = false; }, 1500); if (m.type === 'error') console.error('speech', m.message); tell(m.type === 'error' ? 'voiceError' : m.type, m); });
+  c.on('message', (m) => { if (m.type === 'checked') { if (NAMED[phrase().id].test(m.text) || (phrase().id === 'hey-michael' && NAMED.michael.test(m.text))) woke(); return; } if (m.type === 'text' || m.type === 'error') setTimeout(() => { talking = false; }, 1500); if (m.type === 'error') console.error('speech', m.message); tell(m.type === 'error' ? 'voiceError' : m.type, m); });
   c.on('exit', () => { if (child === c) { child = null; talking = false; tell('voiceError'); } });
   return c;
 }
 
 const NAMED = { // how the name comes out when written down
   'hey-michael': /\b(?:hey|hay|hi|he|eh|a|ay|aye)\W+(?:mich\w*|mi[ck][ae]\w+|mi[ck]\w*l|maik\w+|myk\w+|my ?(?:kel|kal|cal|call|kill|cole|coal))\b/i, michael: /\b(?:mich[ae]\w*|mikael|mikel|maikel|mykel)\b/i, 'hey-guru': /\b(?:hey|hay|hi|he|eh|a)\W+(?:g[ouae]\w{0,2}r\w{1,3}|kuru|juru)\b/i };
+const hearing = () => avatar.ear(!db.settings.wake ? { state: 'off', title: 'Not listening for your voice' } : micProblem ? { state: 'bad', why: micProblem, title: micProblem } : { state: 'on', title: `Listening for “${phrase().say}”` });
 const woke = () => { if (talking || !db.settings.wake) return; waker?.postMessage('reset'); show(); tell('talk', { woken: true }); };
 let waker = null;
 function wakeUp() {
@@ -244,11 +245,12 @@ const menu = () => {
     { label: 'Open my list', accelerator: LIST_KEY, registerAccelerator: false, click: () => summon(true) },
     { type: 'separator' },
     ...(micProblem ? [{ label: micProblem, click: () => on.micSettings() }] : []),
-    { label: `Wake phrase: ${phrase().say}`, submenu: [...PHRASES.map((p) => ({ label: p.id === 'michael' ? 'Just “Michael”, wakes when anyone says it' : `“${p.say}”`, type: 'radio', checked: phrase().id === p.id, click: () => { s.phrase = p.id; const c = waker; waker = null; c?.kill(); commit(); } })), { type: 'separator' }, ...[['Listening', true, false], ['Listening, extra sensitive', true, true], ['Off', false, false]].map(([label, w, k]) => ({ label, type: 'radio', checked: s.wake === w && (!w || !!s.keen === k), click: () => { s.wake = w; s.keen = k; const c = waker; waker = null; c?.kill(); commit(); } }))] },
+    { label: `Wake phrase: ${phrase().say}`, submenu: [...PHRASES.map((p) => ({ label: p.id === 'michael' ? 'Just “Michael”, wakes when anyone says it' : `“${p.say}”`, type: 'radio', checked: phrase().id === p.id, click: () => { s.phrase = p.id; const c = waker; waker = null; c?.kill(); commit(); } })), { type: 'separator' }, ...[['Listening', true, false], ['Listening, extra sensitive', true, true], ['Off', false, false]].map(([label, w, k]) => ({ label, type: 'radio', checked: s.wake === w && (!w || !!s.keen === k), click: () => { s.wake = w; s.keen = k; const c = waker; waker = null; c?.kill(); commit(); hearing(); } }))] },
     linked() ? { label: 'Claude', submenu: [{ label: linked() === 'plan' ? 'Using your Claude plan' : 'Using your API key', enabled: false }, { label: 'Change…', click: link }, { type: 'separator' }, ...[['Quick (Haiku)', 'haiku'], ['Smart, quick for easy things (Sonnet)', 'sonnet'], ['Deepest, slower (Opus)', 'opus']].map(([label, d]) => ({ label, type: 'radio', checked: s.depth === d, click: () => { s.depth = d; commit(); } })), { type: 'separator' }, { label: 'Disconnect Claude', click: () => { brain.forget(); s.via = null; commit(); } }] } : { label: 'Connect Claude…', click: link },
     { label: 'Files', submenu: [{ label: 'Let Guru use my files', type: 'checkbox', checked: s.files, click: () => { s.files = !s.files; commit(); } }, { type: 'separator' }, ...hands.standard().map((d) => ({ label: path.basename(d), enabled: false })), ...s.extra.map((d) => ({ label: d, submenu: [{ label: 'Stop using this folder', click: () => { s.extra = s.extra.filter((x) => x !== d); commit(); } }] })), { type: 'separator' }, { label: 'Add a folder…', click: addFolder }] },
     { type: 'separator' },
     { label: 'Avatar', submenu: [...[['23, dark', 'mark'], ['23, light', 'light']].map(([label, look]) => ({ label, type: 'radio', checked: !photo && s.look === look, click: () => { s.look = look; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), ...Object.keys(COLORS).map((c) => ({ label: `Bell, ${c.toLowerCase()}`, type: 'radio', checked: !photo && s.look === 'bell' && s.color === c, click: () => { s.look = 'bell'; s.color = c; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), { type: 'separator' }, { label: 'Use my own picture…', type: photo ? 'checkbox' : 'normal', checked: !!photo, click: pickPhoto }] },
+    { label: 'Microphone', submenu: [{ label: 'Hearing test…', click: () => { show(); tell('test'); } }, { type: 'separator' }, ...[['', 'Whatever Windows uses'], ...mics.map((m) => [m, m])].map(([v, label]) => ({ label: label.replace(/&/g, '&&'), type: 'radio', checked: (s.micName || '') === v, click: () => { s.micName = v; commit(); tell('rearm'); } })), { type: 'separator' }, { label: 'Windows microphone settings…', click: () => on.micSettings() }] },
     { label: 'Size on my screen', submenu: [['Tiny', 'tiny'], ['Small', 'small'], ['Normal', 'normal'], ['Big', 'big']].map(([label, v]) => ({ label, type: 'radio', checked: (s.avatarSize || 'small') === v, click: () => { s.avatarSize = v; commit(); avatar.resize(); } })) },
     { label: 'Tasks with no time', submenu: [radio('Remind me every hour', 60), radio('Remind me every 2 hours', 120), radio('Remind me every 4 hours', 240), radio('Just stay on the island', 0)] },
     { label: 'Play a sound', type: 'checkbox', checked: !s.mute, click: () => { s.mute = !s.mute; commit(); } },
@@ -279,7 +281,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_w, p, cb) => cb(p === 'media')); session.defaultSession.setPermissionCheckHandler((_w, p) => p === 'media');
   if (db.settings.startup === null) startup(true);
   win = new BrowserWindow({ width: WIN_W, height: WIN_H, show: false, frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false, thickFrame: false, alwaysOnTop: true, title: 'Guru', ...(process.platform === 'win32' ? { type: 'toolbar' } : {}), webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false } });
-  avatar.init({ tell, share, notch: () => cur || home, settings: () => db.settings, talk: () => { show(); tell('talk'); }, menu: () => on.menu(), quitting: () => quitting });
+  avatar.init({ tell, share, notch: () => cur || home, settings: () => db.settings, micSettings: () => on.micSettings(), talk: () => { show(); tell('talk'); }, menu: () => on.menu(), quitting: () => quitting });
   life.init({ tell, db, save, onFull: (v) => avatar.full(v), onTimer(t) { const now = Date.now(); db.tasks.push({ id: crypto.randomUUID(), title: t.label ? `${t.label}: time’s up` : 'Time’s up', text: t.label || 'Timer', due: now, repeat: null, snooze: null, ringing: false, touched: now, timer: true }); } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.on('render-process-gone', () => { if (!quitting) win.reload(); });

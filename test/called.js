@@ -1,0 +1,7 @@
+// A real recording of "Hey Michael" while the avatar is out on the screen.
+const { _electron } = require('playwright-core'), fs = require('fs'), path = require('path'), os = require('os'); const wait = (n) => new Promise((r) => setTimeout(r, n)), exe = process.argv[2];
+(async () => {
+  const a = await _electron.launch({ ...(exe ? { executablePath: exe } : {}), args: [...(exe ? [] : ['.']), '--no-sandbox', `--user-data-dir=${fs.mkdtempSync(path.join(os.tmpdir(), 'ca-'))}`, '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${path.resolve('test/hey-michael.wav')}`] }), p = await a.firstWindow(); await wait(1500);
+  const q0 = a.waitForEvent('window'); await p.evaluate(() => nudge.send('avOut')); const q = await q0; const t = Date.now(); await q.waitForFunction(() => /Yes, Michael|Listening|Go on|Writing/.test(document.getElementById('head').textContent) && document.getElementById('say').classList.contains('on'), null, { timeout: 60000 }).then(async () => console.log('ok   heard his name while out, after', ((Date.now() - t) / 1000).toFixed(1) + 's:', await q.evaluate(() => document.getElementById('head').textContent + ' / light ' + document.getElementById('ear').dataset.s))).catch(() => { console.log('FAIL never woke'); process.exitCode = 1; });
+  await a.evaluate(({ app }) => app.exit()).catch(() => {}); process.exit(process.exitCode || 0);
+})().catch((e) => { console.log(e); process.exit(1); });

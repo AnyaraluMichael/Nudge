@@ -17,7 +17,7 @@ const puff = () => { if (!calm.matches) for (let i = 0; i < 8; i++) b.dust.push(
 const HERO = 1.3, blast = () => { if (!calm.matches) for (let i = 0; i < 14; i++) { const s = i % 2 ? 1 : -1; b.dust.push({ x: 30 + s * 6, y: 12 - (i % 3), vx: s * (30 + (i * 13) % 46), vy: -2 - (i % 4) * 5, l: -.12 * ((i * 5) % 3) / 2, gx: b.x, gy: b.y }); } }; // the ground takes the hit
 const after = () => { const f = b.then || b.after; b.then = b.after = null; if (f) f(); else face(0); };
 function step(dt) {
-  t += dt; b.blink -= dt; if (b.blink < 0) { b.blink = 1.8 + Math.random() * 2.6; b.shut = .13; } b.shut -= dt; b.wave = Math.max(0, b.wave - dt); b.crouch = Math.max(0, b.crouch - dt); if (b.hero > 0 && (b.hero -= dt) <= 0) { b.hero = 0; if (b.mode === 'idle') after(); }
+  t += dt; if (called > 0) called -= dt; b.blink -= dt; if (b.blink < 0) { b.blink = 1.8 + Math.random() * 2.6; b.shut = .13; } b.shut -= dt; b.wave = Math.max(0, b.wave - dt); b.crouch = Math.max(0, b.crouch - dt); if (b.hero > 0 && (b.hero -= dt) <= 0) { b.hero = 0; if (b.mode === 'idle') after(); }
   for (const p of b.dust) { p.l += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 1 - 3 * dt; p.vy += 10 * dt; } b.dust = b.dust.filter((p) => p.l < .42);
   if (b.spin > 0) { b.spinT -= dt; if (b.spinT <= 0) { b.spinT = .05; b.d = (b.d + 1) % 8; b.spin--; b.want = b.d; } }
   else if (b.d !== b.want) { b.turnT -= dt; if (b.turnT <= 0) { const n = (b.want - b.d + 8) % 8; b.d = (b.d + (n <= 4 ? 1 : 7)) % 8; b.turnT = .065; } }
@@ -39,14 +39,17 @@ function pose() {
   if (b.hero > 0) { const h = HERO - b.hero; // palm down, holds it, looks up at you, rises
     if (h < 1.05) return { d: 0, hero: 1, hy: h < .08 ? 5 : h < .5 ? 4 : 3, shut: h < .5 ? 1 : 0 }; return { d: 0, L: leg(0, 0), R: leg(0, 0), l: { f: 0, o: 3, u: 3 }, r: { f: 0, o: 2, u: 1 }, dy: h < 1.17 ? 4 : 2, hy: h < 1.17 ? 5 : 2 }; }
   const L = leg(0, 0), R = leg(0, 0); if (b.crouch > 0) { const c = b.crouch > .07; return { d, L, R, l: { f: 0, o: 3, u: 2 }, r: { f: 0, o: 3, u: 2 }, dy: c ? 3 : 1, hy: c ? 4 : 1 }; }
-  const doze = away && !scene, listen = scene?.k === 'voice', beat = scene?.music || music, p = { d, L, R, l: { f: 0 }, r: { f: 0 }, dy: 0, hy: doze ? 2 + (Math.floor(t * .8) % 2) : listen ? 1 : beat ? (Math.floor(t * 4) % 2 ? 2 : 0) : Math.floor(t * 1.6) % 2, shut: doze || b.shut > 0 ? 1 : 0 };
+  const doze = away && !scene, listen = scene?.k === 'voice', p = { d, L, R, l: { f: 0 }, r: { f: 0 }, dy: 0, hy: doze ? 2 : 0, shut: doze || b.shut > 0 ? 1 : 0 };
   if (b.wave > 0 && d === 0) p.l = { f: 0, u: 14, o: Math.floor(t * 7) % 2 ? 7 : 4 }; else if (listen && d === 0) p.l = { f: 0, u: 9, o: 1 }; return p; // hand to his ear
 }
 
 /* ---------- drawing ---------- */
+let called = 0, ear = { state: 'off' }, earLevel = 0; // the light by his ear
 let last = '', lastPos = '', hitT = 0, saidT = 0, lastHit = '', music = false; const cx = me.getContext('2d'), sx = shade.getContext('2d'), dx = dustC.getContext('2d'); const snap = (v) => Math.round(v * devicePixelRatio) / devicePixelRatio;
 sx.fillStyle = '#0a0f1e'; [[3, 0, 20], [1, 1, 24], [1, 2, 24], [3, 3, 20]].forEach(([x, y, w]) => sx.fillRect(x, y, w, 1));
+function lamp() { const e = $('ear'), s = scene?.k === 'voice' ? 'live' : ear.state; if (e.dataset.s !== s) e.dataset.s = s; e.style.translate = `${snap(b.x - 13 * Z - 5)}px ${snap(b.y - b.z - 21 * Z)}px`; const m = $('mark'); m.classList.toggle('on', called > 0); if (called > 0) m.style.translate = `${snap(b.x - m.offsetWidth / 2)}px ${snap(b.y - b.z - 36 * Z - m.offsetHeight)}px`; }
 function draw() {
+  lamp();
   const p = pose(), key = JSON.stringify(p); if (key !== last) { last = key; cx.clearRect(0, 0, 46, 50); cx.putImageData(image(p), 0, 0); }
   const X = snap(b.x - 23 * Z), Y = snap(b.y - b.z - 44 * Z), pos = X + ',' + Y + ',' + Z + ',' + Math.round(b.z); if (pos !== lastPos) { lastPos = pos; me.style.transform = `translate(${X}px,${Y}px)`; const q = clamp(1 - b.z / (700 * k()), .35, 1); shade.style.transform = `translate(${snap(b.x - 13 * Z * q)}px,${snap(b.y - 2 * Z)}px) scale(${q},1)`; seat(); }
   if (b.dust.length || dustC.dataset.on) { dx.clearRect(0, 0, 60, 14); dustC.dataset.on = b.dust.length ? 1 : ''; for (const q of b.dust) { dx.fillStyle = `rgba(255,255,255,${.85 * (1 - q.l / .42)})`; const s = q.l < .2 ? 2 : 1; dx.fillRect(Math.round(q.x), Math.round(q.y) - 1, s, s); } if (b.dust[0]) dustC.style.transform = `translate(${snap(b.dust[0].gx - 30 * Z)}px,${snap(b.dust[0].gy - 11 * Z)}px)`; }
@@ -74,7 +77,7 @@ function tellYou(head, ms = 3200) { clearTimeout(ownT); own = { head }; bubble()
 box.onmouseenter = () => nudge.send('av', 'hover', true); box.onmouseleave = () => nudge.send('av', 'hover', false);
 
 /* ---------- coming and going ---------- */
-function gone() { b.on = false; b.leaving = 0; own = null; for (const c of [me, shade, dustC]) c.style.visibility = 'hidden'; box.classList.remove('on'); shown = ''; nudge.send('av', 'home'); }
+function gone() { b.on = false; b.leaving = 0; own = null; for (const c of [me, shade, dustC, $('ear')]) c.style.visibility = 'hidden'; $('mark').classList.remove('on'); box.classList.remove('on'); shown = ''; nudge.send('av', 'home'); }
 function leave(n) { notch = n; b.stroll = false; b.dance = 0; own = null; const up = () => { b.leaving = 1; bubble(); face(4); setTimeout(() => { if (!b.on) return; b.crouch = .16; wake(); setTimeout(() => { if (!b.on) return; b.crouch = 0; puff(); hop(Math.sqrt(2 * fall() * Math.max(200, b.y - notch.y + 60 * k())) / k(), 40); wake(); }, 150); }, 330); }; const under = Math.min(H - 4 * Z, notch.y + 90 * Z); b.y - notch.y < 46 * Z || Math.abs(b.x - n.x) > 4 * Z || b.y > under + 40 * Z ? go(n.x, clamp(b.y, notch.y + 60 * Z, under), up) : up(); wake(); }
 function command(c) {
   const a = c.do; if (a !== 'stroll') b.stroll = false; b.dance = 0; away = false;
@@ -84,13 +87,18 @@ function command(c) {
   else if (a === 'spin') { b.spin = calm.matches ? 0 : 16; b.spinT = 0; } else if (a === 'jump') hop(900, 0); else if (a === 'dance') b.dance = .03 * 120; else if (a === 'wave') { face(0); b.wave = 2.4; } else if (a === 'fit') measure(); wake();
 }
 nudge.on((type, x) => {
-  if (type === 'enter') { bubbleSize(x.k); sizing = x.size; notch = x.from; measure(); Object.assign(b, { on: true, x: clamp(notch.x, 14 * Z, W - 14 * Z), d: 0, want: 0, leaving: 0, stroll: false, dance: 0, wave: 0, crouch: 0, hero: 0, heroic: true, dust: [], after: null }); b.y = clamp(Math.max(H * .7, notch.y + 70 * Z), 40 * Z, H - 4 * Z); b.z = b.y - notch.y - 14 * Z; for (const c of [me, shade, dustC]) c.style.visibility = 'visible'; lastT = performance.now(); last = lastPos = lastHit = ''; hop(0, 16, () => { face(0); if (x.then) command(x.then); }); draw(); bubble(); wake(); }
+  if (type === 'enter') { bubbleSize(x.k); sizing = x.size; notch = x.from; measure(); Object.assign(b, { on: true, x: clamp(notch.x, 14 * Z, W - 14 * Z), d: 0, want: 0, leaving: 0, stroll: false, dance: 0, wave: 0, crouch: 0, hero: 0, heroic: true, dust: [], after: null }); b.y = clamp(Math.max(H * .7, notch.y + 70 * Z), 40 * Z, H - 4 * Z); b.z = b.y - notch.y - 14 * Z; for (const c of [me, shade, dustC, $('ear')]) c.style.visibility = 'visible'; lastT = performance.now(); last = lastPos = lastHit = ''; hop(0, 16, () => { face(0); if (x.then) command(x.then); }); draw(); bubble(); wake(); }
   else if (type === 'leave') leave(x); else if (type === 'do') command(x); else if (type === 'away') { away = x; wake(); } else if (type === 'size') { sizing = x; measure(); wake(); }
   else if (type === 'share') { bubbleSize(x); seat(); } else if (type === 'moved') { b.x += x.dx; b.y += x.dy; notch = { x: notch.x + x.dx, y: notch.y + x.dy }; if (b.hand) b.hand = [b.hand[0] + x.dx, b.hand[1] + x.dy]; wake(); } else if (type === 'hand') { if (press?.on) { b.hand = x; wake(); } }
+  else if (type === 'ear') { const was = ear; ear = x; me.title = x.title || ''; if (x.state === 'bad' && was.why !== x.why && b.on && !scene) { clearTimeout(ownT); own = { head: 'I can’t hear you', say: x.why, btns: [{ id: 'micSettings', label: 'Microphone settings', main: true }] }; bubble(); ownT = setTimeout(() => { own = null; bubble(); }, 12000); } lamp(); wake(); }
+  else if (type === 'sound') $('ear').style.setProperty('--l', x);
   else if (type === 'level') { const l = [...$('bars').children]; l.forEach((i, n) => { i.style.transform = `scaleY(${.16 + .84 * (x[x.length - l.length + n] || 0)})`; }); }
   else if (type === 'scene') {
     const was = scene; music = !!x?.music; scene = x?.k ? x : null; if (scene) { away = false; if (b.mode === 'idle' && !b.hero) face(0); if (scene.k !== 'timer') { clearTimeout(ownT); own = null; } }
-    if (scene?.k === 'voice' && b.mode === 'walk' && b.stroll) { b.mode = 'idle'; face(0); }
+    if (scene?.k === 'voice' && was?.k !== 'voice' && b.on && !b.leaving) { // he heard his name: stop, look at you, jump
+      if (b.mode === 'walk' || b.mode === 'turn') { b.mode = 'idle'; b.then = b.after = null; b.quick = false; face(0); } if (scene.woken) { called = 1; if (b.mode === 'idle' && !b.hero && !calm.matches) hop(430, 0); }
+    }
+    me.classList.toggle('hearing', scene?.k === 'voice');
     if (scene?.k === 'alert' && was?.id !== scene.id && b.on && !b.leaving && scene.at) { const [mx, my] = scene.at; if (mx > 0 && mx < W && my > 0 && my < H && Math.hypot(mx - b.x, my - b.y) > 90 * Z) go(b.x < mx ? mx - 34 * Z : mx + 34 * Z, Math.max(my + 20 * Z, 70 * Z)); else if (!b.hero && b.mode === 'idle') hop(500, 0); }
     bubble(); wake();
   }

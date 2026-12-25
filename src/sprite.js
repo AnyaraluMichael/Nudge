@@ -51,7 +51,7 @@ function sprite(p){const c=new Cel(),d=p.d,fx=FX[d],fy=FY[d],side=Math.abs(fx)>.
  else{c.over(hood(d,dy));c.over(T);if(diag){c.over(h);c.over(A(1))}else{for(const i of[0,1])c.over(A(i));c.over(h);for(const i of[0,1])if(up(i))c.over(A(i))}}
  return c}
 const STEP=[[4.6,0],[1.6,0],[-1.4,0],[-4.4,0],[-5,1],[-2.5,2],[1.5,2],[4.6,1]]; // foot along the ground, then lifted through
-const walk=(d,i)=>{const a=STEP[i%8],b=STEP[(i+4)%8],k=i%4,s=Math.sin((i+.5)/8*2*Math.PI),dy=[1,0,-1,0][k],pv=[0,1,0,-1][k];return{d,L:{f:a[0],l:a[1]},R:{f:b[0],l:b[1]},l:{f:-a[0]*.8},r:{f:-b[0]*.8},dy,hy:pv}};
+const walk=(d,i)=>{const a=STEP[i%8],b=STEP[(i+4)%8],k=i%4,s=Math.sin((i+.5)/8*2*Math.PI),dy=[1,0,0,0][k],pv=0;return{d,L:{f:a[0],l:a[1]},R:{f:b[0],l:b[1]},l:{f:-a[0]*.8},r:{f:-b[0]*.8},dy,hy:pv}};
 const stand=(d,o={})=>({d,L:{f:0,l:0},R:{f:0,l:0},l:{f:0},r:{f:0},dy:0,...o});
 const cache=new Map();
 export function image(p){const k=JSON.stringify(p);let D=cache.get(k);if(!D){const c=sprite(p);D=new ImageData(CW,CH);c.a.forEach((v,n)=>{if(v){const q=PAL[v];D.data.set([q[0],q[1],q[2],255],n*4)}});if(cache.size>600)cache.clear();cache.set(k,D)}return D}

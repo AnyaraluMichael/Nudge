@@ -144,3 +144,6 @@ nav{flex:1;display:flex;gap:0;min-width:0}nav button{display:flex;align-items:ce
 
 /* ---------- the avatar is out on the screen ---------- */
 .gone>#island>*{opacity:0!important;visibility:hidden}.gone>.flare{opacity:0!important}.melt>#island{transition:clip-path 300ms cubic-bezier(.77,0,.175,1)!important}
+
+/* a light on the microphone: green while it can hear, red when it can't; it swells with your voice */
+#pillMic{position:relative;overflow:visible}#pillMic::after{content:"";position:absolute;right:0;top:0;width:8px;height:8px;border-radius:4px;background:#77777f;border:1.500px solid #000;box-shadow:0 0 0 calc(var(--l,0)*4px) rgba(67,214,115,.45);transition:box-shadow 120ms ease-out}.wakes #pillMic::after{background:var(--green)}#pillMic.bad::after{background:var(--red)!important}
