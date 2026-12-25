@@ -1,6 +1,6 @@
 const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, globalShortcut, dialog, powerMonitor, utilityProcess, safeStorage, shell, session } = require('electron');
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), os = require('os'), pulse = require('./pulse');
-const { nextOccurrence, clearCut } = require('./parse'), brain = require('./brain'), hands = require('./hands'), life = require('./life'), avatar = require('./avatar'), { words } = require('./avatar-words');
+const { nextOccurrence, clearCut } = require('./parse'), brain = require('./brain'), hands = require('./hands'), life = require('./life'), spotify = require('./spotify'), avatar = require('./avatar'), { words } = require('./avatar-words');
 const WIN_W = 760, WIN_H = 580, TOP = 12, MIN = 6e4;
 const KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Control+Alt+R', 'F9'], LIST_KEY = 'Control+Alt+N', pretty = (k) => k.replace('Control', 'Ctrl').replace(/\+/g, ' + ');
 const PHRASES = [{ id: 'hey-michael', say: 'Hey Michael' }, { id: 'michael', say: 'Michael' }, { id: 'hey-guru', say: 'Hey Guru' }], phrase = () => PHRASES.find((p) => p.id === db.settings.phrase) || PHRASES[0];
@@ -69,37 +69,35 @@ const on = {
   sort(v) { if (v === 'mine' && db.settings.sort !== 'mine') { const at = (t) => t.snooze || t.due || Infinity; if (!db.settings.arranged) { db.tasks.sort((a, b) => at(a) - at(b) || 0); db.settings.arranged = true; } } db.settings.sort = v; commit(); },
   async think(text) {
     text = String(text).replace(/^\W*(?:(?:hey|hi|okay|ok)\W+)?(?:michael|guru)\s*[,.!:]+\s*(?=\w)/i, ''); // “Michael, …” after the shortcut
+    if (job && !waiting && STOP.test(text)) { stopJob(); return tell('thought', { reply: 'Okay, I’ve stopped.', changes: [], brief: true }); }
     const id = ++thought, mine = () => id === thought;
-    if (waiting && Date.now() - waiting.at < 9e4) { if (NO.test(text)) { waiting = null; return tell('thought', { reply: 'Okay, I’ve left it alone.', changes: [] }); } if (YES.test(text)) return on.yes(); } waiting = null;
+    if (waiting && Date.now() - waiting.at < (waiting.job ? 6e5 : 9e4)) { if (NO.test(text)) { on.no(); return tell('thought', { reply: 'Okay, I’ve left it alone.', changes: [] }); } if (YES.test(text)) return on.yes(); } if (!waiting?.job) waiting = null;
     const w = words(text, avatar.isOut()); if (w?.guru) { brain.cool(); tell('obeyed'); try { guruDo(w.guru); } catch (e) { cant(e.say); } return; } if (w) { brain.cool(); tell('obeyed'); if (w.do === 'other') try { return guruDo('mascot:next_screen'); } catch (e) { return cant(e.say); } return avatar.act(w.do === 'out' && avatar.isOut() ? { do: 'drop' } : w); }
     const l = life.quick(text);
     if (l) { brain.cool(); if (l.power) return tell('thought', { reply: 'Save anything you’re working on first.', changes: [], ask: hold([{ do: 'power', path: l.power, label: l.label }]) }); if (l.show) return tell('show', l); return tell('thought', { reply: l.reply || '', changes: [], did: l.did, brief: true, timer: l.timer }); }
+    const tune = spotify.quick(text), named = tune && /^play$/.test(tune.what) && !/spotify/i.test(text) ? await hands.quick(text).catch(() => null) : null; if (!mine()) return;
+    if (tune && !named?.now) { brain.cool(); const r = await hands.perform([{ ...tune, label: hands.MUSIC(tune) }], []); if (!mine()) return; return tell('thought', { reply: [...r.why, ...r.failed.map((x) => `I couldn’t do this: ${x}.`)].join(' '), changes: [], did: r.done, brief: !r.why.length }); }
     const q = await hands.quick(text).catch(() => null); if (!mine()) return;
     if (q && !q.miss) { const did = q.now ? await hands.perform(q.now, []) : null; return tell('thought', { reply: did?.failed.length ? 'That wouldn’t open.' : q.reply || '', changes: [], did: did?.done, ask: hold(q.ask) }); }
     if (!q && clearCut(text)) { brain.cool(); return tell('thought', { local: true }); } // a plain reminder needs no thinking
     if (!linked()) return tell('thought', q ? { reply: `I couldn’t find ${q.miss} on this laptop.`, changes: [] } : { local: true });
     const folders = db.settings.files ? reach() : [];
-    let out; try { const list = await hands.getApps(); out = await brain.think(text, db.tasks, db.settings.depth, linked(), { apps: list.map((a) => a.name).slice(0, 400), now: [life.facts(), guruFacts()].filter(Boolean).join('\n'), folders, files: linked() === 'plan' ? await hands.index(folders) : [] }); } catch (e) { if (!mine()) return; console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
-    if (!mine()) return; const todo = await hands.plan(out.actions, folders, out.looked), quiet = todo.now.length > 0 && todo.now.every((a) => a.do === 'guru') && !out.changes.length && !todo.ask.length && !todo.no.length && !out.reply; if (quiet) tell('obeyed'); const did = todo.now.length ? await hands.perform(todo.now, folders) : { done: [], failed: [], why: [] }; if (quiet) return did.why.length || did.failed.length ? cant([...did.why, ...did.failed.map((x) => `I couldn’t do this: ${x}.`)].join(' ')) : undefined; // otherwise he can see it happen
-    const before = JSON.stringify(db.tasks), now = Date.now(), shown = [];
-    for (const c of out.changes) {
-      let t = db.tasks.find((x) => x.id === c.id);
-      if (c.action === 'add') db.tasks.push(t = { id: crypto.randomUUID(), title: c.title, text: c.title, due: c.due, repeat: c.due ? c.repeat : null, snooze: null, ringing: false, touched: now });
-      else if (!t) continue;
-      else if (c.action === 'update') { if (c.title) t.title = t.text = c.title; if (c.due || c.clearDue) Object.assign(t, { due: c.due, snooze: null, ringing: false, touched: now }); if (c.repeat || c.clearRepeat || !t.due) t.repeat = t.due ? c.repeat : null; }
-      else if (c.action === 'done' && t.repeat) Object.assign(t, { due: nextOccurrence(t.due, t.repeat), snooze: null, ringing: false });
-      else db.tasks = db.tasks.filter((x) => x !== t);
-      shown.push({ action: c.action, title: t.title, due: t.snooze || t.due, repeat: t.repeat });
-    }
-    if (shown.length) { undo = before; commit(); } tell('thought', { reply: [did.why.length || did.failed.length ? '' : out.reply, ...todo.no, ...did.why, ...did.failed.map((x) => `I couldn’t do this: ${x}.`)].filter(Boolean).join(' '), changes: shown, did: did.done, ask: hold(todo.ask) });
+    let out; try { out = await consult(text, folders); } catch (e) { if (!mine()) return; console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
+    if (!mine()) return; const todo = await hands.plan(out.actions, folders, out.looked), quiet = !out.more && todo.now.length > 0 && todo.now.every((a) => a.do === 'guru') && !out.changes.length && !todo.ask.length && !todo.no.length && !out.reply; if (quiet) tell('obeyed'); const did = todo.now.length ? await hands.perform(todo.now, folders) : { done: [], failed: [], why: [] }; if (quiet) return did.why.length || did.failed.length ? cant([...did.why, ...did.failed.map((x) => `I couldn’t do this: ${x}.`)].join(' ')) : undefined; // otherwise he can see it happen
+    const before = JSON.stringify(db.tasks), shown = change(out.changes); if (shown.length) { undo = before; commit(); }
+    if (out.more) return runJob(text, folders, out, todo, did, shown);
+    tell('thought', { reply: [did.why.length || did.failed.length ? '' : out.reply, ...todo.no, ...did.why, ...did.failed.map((x) => `I couldn’t do this: ${x}.`)].filter(Boolean).join(' '), changes: shown, did: did.done, ask: hold(todo.ask) });
   },
   async yes() {
-    const w = waiting; waiting = null; if (!w) return tell('thought', { reply: 'That one has expired. Ask me again.', changes: [] });
+    const w = waiting; waiting = null; if (w?.job) { tell('obeyed'); const r = await hands.perform(w.list, db.settings.files ? reach() : []); undo = r.back.length ? { back: r.back } : undo; return w.job.answer?.(r); } if (!w) return tell('thought', { reply: 'That one has expired. Ask me again.', changes: [] });
     if (w.list[0]?.do === 'power') { tell('thought', { reply: '', changes: [], did: [w.list[0].label] }); return setTimeout(() => life.power(w.list[0].path), 900); }
     const r = await hands.perform(w.list, db.settings.files ? reach() : []); undo = r.back.length ? { back: r.back } : undo;
     tell('thought', { reply: [r.failed.length ? `${r.failed.length} of ${w.list.length} didn’t work: ${r.failed.slice(0, 3).join(', ')}.` : '', ...r.why].filter(Boolean).join(' '), changes: [], did: r.done, undo: r.back.length > 0 });
   },
-  no() { waiting = null; },
+  no() { const w = waiting; waiting = null; w?.job?.answer?.(false); },
+  stopJob() { stopJob(); },
+  spotifyPage() { shell.openExternal('https://developer.spotify.com/dashboard/create'); }, spotifyCopy() { require('electron').clipboard.writeText(spotify.REDIRECT); },
+  async spotify(id) { const err = await spotify.connect(id); if (!err) { show(); win.focus(); } tell('spotify', { err, done: !err }); },
   stopThinking() { thought++; brain.cancel(); talking = false; },
   async connect(key) { const err = await brain.connect(key); if (!err) { db.settings.via = 'key'; commit(); } tell('connected', err); },
   async usePlan() { const err = await brain.connectPlan(); if (!err) { db.settings.via = 'plan'; commit(); } tell('connected', err); },
@@ -189,6 +187,48 @@ function guruDo(p) {
   if (k === 'size') { s.avatarSize = v; commit(); return avatar.resize(); } if (k === 'sound') { s.mute = v === 'off'; return commit(); } if (k === 'open') return v === 'list' ? summon(true) : tell('show', { show: v });
   if (k === 'hearing_test') { show(); return tell('test'); } if (k === 'check_updates') { show(); return updates(true); }
 }
+/* reminders Claude added or changed */
+function change(list) {
+  const now = Date.now(), shown = []; for (const c of list) {
+      let t = db.tasks.find((x) => x.id === c.id);
+      if (c.action === 'add') db.tasks.push(t = { id: crypto.randomUUID(), title: c.title, text: c.title, due: c.due, repeat: c.due ? c.repeat : null, snooze: null, ringing: false, touched: now });
+      else if (!t) continue;
+      else if (c.action === 'update') { if (c.title) t.title = t.text = c.title; if (c.due || c.clearDue) Object.assign(t, { due: c.due, snooze: null, ringing: false, touched: now }); if (c.repeat || c.clearRepeat || !t.due) t.repeat = t.due ? c.repeat : null; }
+      else if (c.action === 'done' && t.repeat) Object.assign(t, { due: nextOccurrence(t.due, t.repeat), snooze: null, ringing: false });
+      else db.tasks = db.tasks.filter((x) => x !== t);
+      shown.push({ action: c.action, title: t.title, due: t.snooze || t.due, repeat: t.repeat });
+    }
+    return shown;
+}
+const consult = async (text, folders, more = {}) => { const list = await hands.getApps(); return brain.think(text, db.tasks, db.settings.depth, linked(), { apps: list.map((a) => a.name).slice(0, 400), now: [life.facts(), guruFacts(), `Spotify: ${spotify.linked() ? 'connected, you can play and queue' : 'not connected, only search works'}`].filter(Boolean).join('\n'), folders, files: linked() === 'plan' ? await hands.index(folders) : [], ...more }); };
+
+/* ---------- a longer job: told once, worked through step by step while you get on with something else ---------- */
+let job = null; const STOP = /^\W*(?:please )?(?:stop|cancel|abort|quit|enough|never ?mind|forget it|leave it)(?: (?:it|that|this|now|please|everything|working|(?:the|that|this|your) (?:job|task|work)|what you(?:['’]re| are) doing))*\W*$/i;
+const STEPS = 14, LONGEST = 8 * 6e4;
+function stopJob() { const j = job; job = null; if (j) { j.over = true; brain.cancelJob(); j.answer?.(null); if (waiting?.job === j) waiting = null; tell('job', null); } }
+async function runJob(text, folders, out, todo, did, shown) {
+  stopJob(); const me = job = { text, log: [], did: [], shown: [...shown], n: 1, t0: Date.now(), looked: out.looked, over: false }; brain.cool(); tell('obeyed');
+  const label = (o) => (o.reply || 'Working on it').replace(/[.…]+$/, '').slice(0, 48), show = (o) => tell('job', { text: label(o), n: me.n });
+  let end = '', short = false; show(out);
+  try {
+    for (;;) {
+      const r = [...did.done.map((x) => `done: ${x}`), ...did.failed.map((x) => `failed: ${x}`), ...did.why.map((x) => `failed: ${x}`), ...todo.no.map((x) => `not possible: ${x}`), ...shown.map((x) => `reminder ${x.action}: ${x.title}`)]; me.did.push(...did.done);
+      if (todo.ask.length) { // sending, deleting, moving files: his decision, the job waits
+        const yes = await new Promise((ok) => { me.answer = ok; tell('job', { text: 'Waiting for your yes', n: me.n }); const labels = hold(todo.ask); waiting.job = me; tell('ask', { ask: labels, reply: out.reply }); setTimeout(() => ok(false), 6e5); }); me.answer = null; if (me.over) return;
+        if (yes) { r.push(...yes.done.map((x) => `he agreed, done: ${x}`), ...yes.failed.map((x) => `failed: ${x}`), ...yes.why.map((x) => `failed: ${x}`)); me.did.push(...yes.done); } else r.push(`he did not agree to: ${todo.ask.map((a) => a.label).join('; ')}. Do not propose it again.`);
+      }
+      me.log.push(`Step ${me.n}${out.reply ? ` (${label(out)})` : ''}: ${r.join('; ') || 'nothing was done'}`); if (!out.more) { end = out.reply; break; }
+      if (me.n >= STEPS || Date.now() - me.t0 > LONGEST) { short = true; end = 'I stopped there because it was taking too long.'; break; }
+      if (did.done.some((x) => /^(?:Open|Close|Run|Show)/.test(x))) await new Promise((k) => setTimeout(k, 2200)); const w = await hands.windows(); if (me.over) return; me.n++;
+      out = await consult(text, folders, { job: me.log.join('\n') + (w.length ? `\nWindows open now:\n${w.join('\n')}` : '') }); if (me.over) return; me.looked = me.looked || out.looked; if (out.more) show(out);
+      todo = await hands.plan(out.actions, folders, me.looked); did = todo.now.length ? await hands.perform(todo.now, folders) : { done: [], failed: [], why: [] }; if (me.over) return;
+      const before = JSON.stringify(db.tasks); shown = change(out.changes); if (shown.length) { if (!me.shown.length) undo = before; me.shown.push(...shown); commit(); }
+      if (!out.more && !out.actions.length && !shown.length) { end = out.reply; break; }
+    }
+  } catch (e) { if (me.over) return; console.error('job', e.message); short = true; end = `I got part of the way, then: ${brain.explain(e)}`; }
+  const bad = did.why.length || did.failed.length ? [...did.why, ...did.failed.map((x) => `I couldn’t do this: ${x}.`)].join(' ') : ''; me.over = true; if (job === me) job = null; tell('job', null);
+  tell('finished', { reply: bad && !out.more ? bad : end, did: [...new Set(me.did)], changes: me.shown, short: short || !!bad });
+}
 const cant = (why) => setTimeout(() => tell('note', ['Not this time', why || 'That didn’t work.']), 60);
 const guruFacts = () => { const l = screen.getAllDisplays(), s = db.settings, i = (d) => l.findIndex((x) => x.id === d.id) + 1; return `Screens: ${l.map((d, n) => `${n + 1} ${d.label || (d.internal ? 'laptop screen' : 'monitor')}${d.id === screen.getPrimaryDisplay().id ? ' (main)' : ''}`).join(', ')}\nGuru: the mascot is ${avatar.isOut() ? `out, on screen ${i(avatar.where())}` : `inside the island, on screen ${i(screen.getDisplayNearestPoint({ x: Math.round(cur.x), y: Math.round(cur.y) }))}`}; mascot size ${s.avatarSize || 'small'}; sounds ${s.mute ? 'off' : 'on'}; ${s.roam === false ? 'staying put' : 'free to roam'}`; };
 const area = (p) => screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea;
@@ -265,11 +305,13 @@ const menu = () => {
   return Menu.buildFromTemplate([
     { label: 'Speak a reminder', accelerator: keyOk ? s.key : undefined, registerAccelerator: false, click: talk },
     { label: avatar.isOut() ? 'Go back in' : 'Step out onto my screen', click: () => { show(); avatar.act({ do: avatar.isOut() ? 'in' : 'out' }); } },
+    ...(job ? [{ label: 'Stop what you’re doing', click: () => stopJob() }] : []),
     { label: 'Open my list', accelerator: LIST_KEY, registerAccelerator: false, click: () => summon(true) },
     { type: 'separator' },
     ...(micProblem ? [{ label: micProblem, click: () => on.micSettings() }] : []),
     { label: `Wake phrase: ${phrase().say}`, submenu: [...PHRASES.map((p) => ({ label: p.id === 'michael' ? 'Just “Michael”, wakes when anyone says it' : `“${p.say}”`, type: 'radio', checked: phrase().id === p.id, click: () => { s.phrase = p.id; const c = waker; waker = null; c?.kill(); commit(); } })), { type: 'separator' }, ...[['Listening', true, false], ['Listening, extra sensitive', true, true], ['Off', false, false]].map(([label, w, k]) => ({ label, type: 'radio', checked: s.wake === w && (!w || !!s.keen === k), click: () => { s.wake = w; s.keen = k; const c = waker; waker = null; c?.kill(); commit(); hearing(); } }))] },
     linked() ? { label: 'Claude', submenu: [{ label: linked() === 'plan' ? 'Using your Claude plan' : 'Using your API key', enabled: false }, { label: 'Change…', click: link }, { type: 'separator' }, ...[['Quick (Haiku)', 'haiku'], ['Smart, quick for easy things (Sonnet)', 'sonnet'], ['Deepest, slower (Opus)', 'opus']].map(([label, d]) => ({ label, type: 'radio', checked: s.depth === d, click: () => { s.depth = d; commit(); } })), { type: 'separator' }, { label: 'Disconnect Claude', click: () => { brain.forget(); s.via = null; commit(); } }] } : { label: 'Connect Claude…', click: link },
+    spotify.linked() ? { label: 'Spotify', submenu: [{ label: 'Connected', enabled: false }, { label: 'Sign in again…', click: () => tune() }, { label: 'Disconnect Spotify', click: () => spotify.forget() }] } : { label: 'Connect Spotify…', click: () => tune() },
     { label: 'Files', submenu: [{ label: 'Let Guru use my files', type: 'checkbox', checked: s.files, click: () => { s.files = !s.files; commit(); } }, { type: 'separator' }, ...hands.standard().map((d) => ({ label: path.basename(d), enabled: false })), ...s.extra.map((d) => ({ label: d, submenu: [{ label: 'Stop using this folder', click: () => { s.extra = s.extra.filter((x) => x !== d); commit(); } }] })), { type: 'separator' }, { label: 'Add a folder…', click: addFolder }] },
     { type: 'separator' },
     { label: 'Avatar', submenu: [...[['My face', 'me'], ['23, dark', 'mark'], ['23, light', 'light']].map(([label, look]) => ({ label, type: 'radio', checked: !photo && s.look === look, click: () => { s.look = look; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), ...Object.keys(COLORS).map((c) => ({ label: `Bell, ${c.toLowerCase()}`, type: 'radio', checked: !photo && s.look === 'bell' && s.color === c, click: () => { s.look = 'bell'; s.color = c; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), { type: 'separator' }, { label: 'Use my own picture…', type: photo ? 'checkbox' : 'normal', checked: !!photo, click: pickPhoto }] },
@@ -291,6 +333,7 @@ const menu = () => {
 function trayTip() { if (tray) { const n = db.tasks.length; tray.setToolTip(n ? `Guru: ${n} to remember. ${keyOk ? pretty(db.settings.key) + ' to speak' : ''}` : 'Guru'); } }
 function summon(v) { show(); win.focus(); tell('open', { v }); }
 
+function tune() { show(); win.focus(); tell('spotify', { open: true, id: spotify.id(), uri: spotify.REDIRECT }); }
 function link() { show(); win.focus(); tell('link'); }
 function talk() { show(); tell('talk'); }
 function keys() { // if another app already owns the shortcut, take the next free one

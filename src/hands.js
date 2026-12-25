@@ -2,6 +2,7 @@
 const { app, shell } = require('electron'), fs = require('fs'), path = require('path'), { spawn, execFile } = require('child_process'), life = require('./life');
 const WIN = process.platform === 'win32';
 const run = (exe, args, ms = 20000) => new Promise((ok) => execFile(exe, args, { windowsHide: true, timeout: ms, maxBuffer: 2e7, encoding: 'utf8' }, (e, out) => ok(e ? '' : out)));
+const spotify = require('./spotify');
 const PS = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 const ps = (s, ms) => run(PS, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(s, 'utf16le').toString('base64')], ms);
 
@@ -79,6 +80,16 @@ const NUM = '(?:0(?:\\.\\d+)?|1(?:\\.0+)?|\\.\\d+)', SELF = [
   [/^mascot:(?:drop|out)$/, 'Drop in'], [/^mascot:in$/, 'Go back in'], [/^mascot:here$/, 'Walk to your cursor'], [/^mascot:next_screen$/, 'Go to the next screen'], [/^mascot:screen:\d$/, 'Go to that screen'], [new RegExp(`^mascot:go:${NUM}:${NUM}$`), 'Walk there'], [/^mascot:(?:top|aside|stay|roam|nap|spin|dance|jump|wave)$/, 'Do that'],
   [/^island:next_screen$/, 'Move the island to the next screen'], [/^island:screen:\d$/, 'Move the island to that screen'], [/^island:(?:left|center|right)$/, 'Move the island'], [new RegExp(`^island:at:${NUM}:${NUM}$`), 'Move the island'], [/^island:hide$/, 'Hide the island'], [/^island:show$/, 'Show the island'],
   [/^size:(?:tiny|small|normal|big)$/, 'Change the mascot’s size'], [/^sound:on$/, 'Sounds on'], [/^sound:off$/, 'Sounds off'], [/^open:(?:list|calendar|timer|weather|mirror|tray)$/, 'Open that'], [/^hearing_test$/, 'Hearing test'], [/^check_updates$/, 'Check for updates'] ];
+const MUSIC = (a) => ({ play: `Play ${a.q}`, queue: `Queue ${a.q}`, search: `Search Spotify for ${a.q}` }[a.what]);
+const openSpotify = () => shell.openExternal('spotify:').catch(() => { throw oops('Spotify isn’t on this laptop.'); });
+async function music(a) { // with Spotify connected it really plays; without, its search is one click away
+  const find = async () => { const q = encodeURIComponent(a.q); if (!app.isPackaged && process.env.NUDGE_TEST_SPOTIFY) return; try { await shell.openExternal('spotify:search:' + q); } catch { await shell.openExternal('https://open.spotify.com/search/' + q); } };
+  if (a.what === 'search') { await find(); return `Spotify is showing ${a.q}`; } if (spotify.linked()) return spotify[a.what](a.q, a.kind, app.isPackaged ? openSpotify : async () => {});
+  await find(); throw oops(`I’ve opened ${a.q} in Spotify. To let me press play too, right-click me and choose Connect Spotify.`);
+}
+/* the windows that are open, so a long task can see whether something worked */
+async function windows() { if (process.platform !== 'win32') return []; const o = await ps(`Get-Process | ? { $_.MainWindowTitle -and $_.ProcessName -notin 'guru','TextInputHost' } | % { $_.ProcessName + ': ' + $_.MainWindowTitle }`, 8000); return String(o).split(/\r?\n/).map((x) => x.trim().slice(0, 140)).filter(Boolean).slice(0, 25); }
+const KNOWN = /^https:\/\/(?:www\.google\.com\/(?:search\?|maps\/search\/)|www\.youtube\.com\/results\?|open\.spotify\.com\/search\/|mail\.google\.com\/mail\/\?view=cm|wa\.me\/\?text=)/; // plain searches and unsent drafts: nothing here can carry what he read to a stranger
 const itself = (p) => SELF.find(([re]) => re.test(p)); let self = () => { throw new Error('not ready'); };
 const base = (p) => path.basename(p) || p;
 /* Splits what Claude asked for into: do now, ask first, refuse. Nothing here trusts the request. */
@@ -87,8 +98,9 @@ async function plan(actions, folders, readFiles) {
   for (const a of (Array.isArray(actions) ? actions : []).slice(0, 200)) {
     const p = String(a.path || ''), to = String(a.to || '');
     if (a.do === 'open_app') { await getApps(); let m = match(p); if (!m) { await getApps(true); m = match(p); } if (!m) no.push(`I couldn’t find ${p} on this laptop.`); else (m.sure ? now : ask).push({ do: 'open_app', app: m.app, label: `Open ${m.app.name}` }); }
-    else if (a.do === 'open_url') { let u; try { u = new URL(p); } catch {} if (!u || !/^https?:$/.test(u.protocol) || u.username) no.push('That web address didn’t look right.'); else (readFiles ? ask : now).push({ do: 'open_url', path: u.href, label: `Open ${u.hostname.replace(/^www\./, '')}${readFiles ? u.pathname + u.search : ''}`.slice(0, 160) }); }
+    else if (a.do === 'open_url') { let u; try { u = new URL(p); } catch {} if (!u || !/^https?:$/.test(u.protocol) || u.username) no.push('That web address didn’t look right.'); else (readFiles && !KNOWN.test(u.href) ? ask : now).push({ do: 'open_url', path: u.href, label: `Open ${u.hostname.replace(/^www\./, '')}${readFiles ? u.pathname + u.search : ''}`.slice(0, 160) }); }
     else if (a.do === 'control' && /^timer:\d{1,5}(?::|$)/.test(p)) { const [, n, l = ''] = p.split(':'); now.push({ do: 'timer', ms: n * 1000, name: l, label: `Timer, ${life.spell(n * 1000)}${l ? ` for ${l}` : ''}` }); }
+    else if (a.do === 'music') { const q = String(a.content || '').trim().slice(0, 120); if (q && /^(?:play|queue|search)$/.test(p)) { const x = { do: 'music', what: p, kind: /^(?:track|artist|album|playlist)$/.test(to) ? to : '', q }; now.push({ ...x, label: MUSIC(x) }); } }
     else if (a.do === 'guru') { const g = itself(p); if (g) now.push({ do: 'guru', path: p, label: g[1] }); }
     else if (a.do === 'settings') { if (/^[a-z][a-z-]{1,40}$/.test(p)) now.push({ do: 'settings', path: p, label: `Open ${p.replace(/-/g, ' ')} settings` }); }
     else if (a.do === 'close_app') { const n = p.replace(/\.exe$/i, '').replace(/[^\p{L}\p{N} .+&-]/gu, '').trim().slice(0, 60); if (n.length > 1 && !/^(?:guru|explorer|windows)$/i.test(n)) (readFiles ? ask : now).push({ do: 'close_app', path: n, label: `Close ${n}` }); }
@@ -124,6 +136,7 @@ async function perform(list, folders) {
     else if (a.do === 'open_url') await shell.openExternal(a.path);
     else if (a.do === 'open_file') { const e = await shell.openPath(a.path); if (e) throw new Error(e); }
     else if (a.do === 'show_in_folder') shell.showItemInFolder(a.path);
+    else if (a.do === 'music') a.label = await music(a);
     else if (a.do === 'guru') await self(a.path);
     else if (a.do === 'power') setTimeout(() => life.power(a.path), 900);
     else if (a.do === 'settings') await shell.openExternal('ms-settings:' + a.path);
@@ -157,4 +170,4 @@ async function quick(text) {
   if (!x) return /^(?:start|play|run)/i.test(t) ? null : { miss: m[1] }; if (/^(?:start|run|play)/i.test(t) && !x.sure) return null;
   return x.sure ? { now: [{ do: 'open_app', app: x.app, label: `Open ${x.app.name}` }] } : { reply: `I couldn’t find ${m[1].replace(/^./, (c) => c.toUpperCase())} exactly. The closest is ${x.app.name}.`, ask: [{ do: 'open_app', app: x.app, label: `Open ${x.app.name}` }] };
 }
-module.exports = { onSelf(f) { self = f; }, oops, itself, getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };
+module.exports = { MUSIC, windows, onSelf(f) { self = f; }, oops, itself, getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };

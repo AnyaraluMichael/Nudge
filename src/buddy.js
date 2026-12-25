@@ -20,7 +20,7 @@ const after = () => { const f = b.then || b.after; b.then = b.after = null; if (
 /* ---------- a life of his own: he ambles about, and after five quiet minutes he takes a nap ---------- */
 let free = true, near = false, usedAt = performance.now(), quiet = 3e5; const rnd = (a, c) => a + Math.random() * (c - a);
 const used = () => { usedAt = performance.now(); if (b.nap) { b.nap = null; b.crouch = .16; } };
-const calmNow = () => b.mode === 'idle' && !b.leaving && !b.hero && !b.spin && !(b.crouch > 0) && !(b.wave > 0) && b.dance <= 0 && !press && !own && (!scene || scene.k === 'timer');
+const calmNow = () => b.mode === 'idle' && !b.leaving && !b.hero && !b.spin && !(b.crouch > 0) && !(b.wave > 0) && b.dance <= 0 && !press && !own && (!scene || scene.k === 'timer' || scene.k === 'job');
 function amble() {
   const L = 18 * Z, R = W - 18 * Z, T = 52 * Z, B = H - 5 * Z, fx = b.x < W / 2 ? 0 : 1, fy = b.y < H / 2 ? 0 : 1, r = Math.random(); let x, y;
   if (r < .25) { x = fx ? L : R; y = fy ? T : B; } // right across, corner to corner
@@ -31,7 +31,7 @@ function amble() {
 }
 function own_life(dt) {
   if (b.nap) { b.nap.t += dt; if (b.nap.t > b.nap.len) { b.nap = null; b.crouch = .16; b.yawn = 1.5; usedAt = performance.now(); b.strollT = 2.2; } return; }
-  if (b.yawn > 0) { b.yawn -= dt; return; } if (!calmNow()) { if (scene && scene.k !== 'timer') b.strollT = Math.max(b.strollT, 8); return; }
+  if (b.yawn > 0) { b.yawn -= dt; return; } if (!calmNow()) { if (scene && scene.k !== 'timer' && scene.k !== 'job') b.strollT = Math.max(b.strollT, 8); return; }
   if (performance.now() - usedAt > quiet) { b.stroll = false; if (b.x < 23 * Z || b.x > W - 23 * Z) return go(clamp(b.x, 25 * Z, W - 25 * Z), b.y); const side = b.x > W / 2 ? 1 : -1; b.nap = { t: -.5, len: rnd(30, 60), side }; face(side > 0 ? 7 : 1); return; }
   if (free && !near && !calm.matches && (b.strollT -= dt) < 0) amble();
 }
@@ -117,7 +117,7 @@ nudge.on((type, x) => {
   else if (type === 'sound') $('ear').style.setProperty('--l', x);
   else if (type === 'level') { const l = [...$('bars').children]; l.forEach((i, n) => { i.style.transform = `scaleY(${.16 + .84 * (x[x.length - l.length + n] || 0)})`; }); }
   else if (type === 'scene') {
-    const was = scene; music = !!x?.music; scene = x?.k ? x : null; if (scene) { if (scene.k !== 'timer') { used(); b.yawn = 0; if (b.stroll && (b.mode === 'walk' || b.mode === 'turn')) { b.mode = 'idle'; b.then = null; } b.stroll = false; } if (b.mode === 'idle' && !b.hero) face(0); if (scene.k !== 'timer') { clearTimeout(ownT); own = null; } }
+    const was = scene; music = !!x?.music; scene = x?.k ? x : null; if (scene) { if (scene.k !== 'timer' && scene.k !== 'job') { used(); b.yawn = 0; if (b.stroll && (b.mode === 'walk' || b.mode === 'turn')) { b.mode = 'idle'; b.then = null; } b.stroll = false; } if (b.mode === 'idle' && !b.hero) face(0); if (scene.k !== 'timer') { clearTimeout(ownT); own = null; } }
     if (scene?.k === 'voice' && was?.k !== 'voice' && b.on && !b.leaving) { // he heard his name: stop, look at you, jump
       if (b.mode === 'walk' || b.mode === 'turn') { b.mode = 'idle'; b.then = b.after = null; b.quick = false; face(0); } if (scene.woken) { called = 1; if (b.mode === 'idle' && !b.hero && !calm.matches) hop(430, 0); }
     }

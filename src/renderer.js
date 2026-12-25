@@ -250,7 +250,7 @@ function offerUpdate() { // waits for a quiet moment
   showHeard('Update ready', '', false, false, `Guru ${v} has downloaded. Updating takes a few seconds and keeps everything.`, ['x']); heard.update = true; $('hUndo').textContent = 'Later'; $('hMore').lastElementChild.textContent = 'Update now'; layout(); mirrorOut();
 }
 setInterval(offerUpdate, 5000);
-function closeHeard() { if (!heard) return; if ((hovered || $('heard').matches(':hover')) && Date.now() - heard.t0 < 20000) { heardT = setTimeout(closeHeard, 2000); return; } heard = null; nudge.send('voice', 'idle'); draw(); }
+function closeHeard() { if (!heard) return; if ((hovered || $('heard').matches(':hover')) && Date.now() - heard.t0 < 20000) { heardT = setTimeout(closeHeard, 2000); return; } if (heard.job && asked) { asked.cut = false; asked.at = Date.now(); } heard = null; nudge.send('voice', 'idle'); draw(); }
 const fail = (msg, settings) => { nudge.send('voice', 'cancel'); showHeard(settings || msg.startsWith('No') ? 'Can’t hear you' : 'Didn’t catch that', `<li class="plain">${esc(msg)}</li>`, false, settings); };
 const CALLED = /^\W*(?:(?:hey|hay|hi|he|eh|a|okay|ok|and)\W+)?(?:mich\w*|mi[ck][ae]\w+|mi[ck]\w*l|mike|maik\w+|myk\w+|my ?(?:kel|kal|cal|call|kill|cole|coal)|g[ouae]\w{0,2}r\w{1,3}|kuru|juru)\b/i; // was it really my name?
 const CALL = /^\W*(?:(?:hey|hay)\W+(?!remind|what|open|call|can|set|i\b)[\w']+|(?:(?:hi|he|a|okay|ok|and|they)\W+)?(?:mich(?:ae|ea|e)l(?:'?s)?|mikael|mikel|mike|guru'?s?|gooroo|gooru|guroo|goru|garou|kuru|gurru|juru))\b\W*/i;
@@ -262,7 +262,7 @@ function saveHere(text, note = '') { // no Claude: file it with the built-in rul
   nudge.send('addMany', list); showHeard(list.length === 1 ? 'Got it' : `Got it, ${list.length} reminders`, list.map((p) => line('', p)).join(''), true, false, note); glad(); pop();
 }
 function onText(text) {
-  const v = voice; if (!v) return; if (v.woken) { const called = CALLED.test(text); text = text.replace(CALL, ''); if (!called && !/\b(?:remind|remember|forget|guru|add|buy|call|send|timer|music|song|weather|battery|avatar|mascot|step out|come here|go back|expansion|super ?hero\w*|back in black|top|island|notch|screen)\b/i.test(text) && !QUESTION.test(text) && !DOING.test(text) && !parseMany(text).some((p) => p.due)) text = ''; } // overheard, not meant for me
+  const v = voice; if (!v) return; if (v.woken) { const called = CALLED.test(text); text = text.replace(CALL, ''); if (!called && !/\b(?:remind|remember|forget|guru|add|buy|call|send|timer|music|song|weather|battery|avatar|mascot|step out|come here|go back|expansion|super ?hero\w*|back in black|top|spotify|song|queue|stop|island|notch|screen)\b/i.test(text) && !QUESTION.test(text) && !DOING.test(text) && !parseMany(text).some((p) => p.due)) text = ''; } // overheard, not meant for me
   if (!/[a-z0-9]{2}/i.test(text)) { if (!v.woken) return fail('Say it again, a little closer to the microphone.'); release(); voice = null; nudge.send('voice', 'idle'); return draw(); }
   v.stage = 'think'; v.text = text; $('vText').textContent = 'Thinking'; $('voice').classList.add('thinking'); mirrorOut(); nudge.send('think', text);
   setTimeout(() => { if (voice === v) $('vText').textContent = 'Still on it'; mirrorOut(); }, 9000);
@@ -281,14 +281,32 @@ function onThought(x) {
 }
 /* ---------- connecting Claude ---------- */
 const linkBusy = (on, msg = '') => { $('lGo').disabled = $('lPlan').disabled = on; $('lMsg').textContent = msg; $('lCode').hidden = on || !/isn’t on this laptop/.test(msg); $('lSign').hidden = on || !/not signed in/.test(msg); layout(); };
-function setLink(v) { linking = v; open = false; $('lKey').value = ''; linkBusy(false); draw(); if (v) $('lPlan').focus({ preventScroll: true }); }
+function setLink(v) { $('link').classList.remove('tune'); $('lHead').textContent = 'Connect Claude'; linking = v; open = false; $('lKey').value = ''; linkBusy(false); draw(); if (v) $('lPlan').focus({ preventScroll: true }); }
 $('lForm').onsubmit = (e) => { e.preventDefault(); $('lGo').click(); }; $('lClose').onclick = () => setLink(false); $('lGet').onclick = () => nudge.send('getKey'); $('lSign').onclick = () => nudge.send('signIn'); $('lCode').onclick = () => nudge.send('getCode');
 $('lPlan').onclick = () => { linkBusy(true, 'Checking with Claude Code'); nudge.send('usePlan'); };
 $('lGo').onclick = () => { const k = $('lKey').value.trim(); if (!k) return $('lKey').focus(); linkBusy(true, 'Checking with Claude'); nudge.send('connect', k); };
 function onConnected(err) { if (err) return linkBusy(false, err); setLink(false); showHeard('Claude is connected', '', false, false, `${S.brain === 'plan' ? 'Using your Claude plan. ' : ''}Try “${S.settings.wake ? S.settings.call + ', ' : ''}what did I download this week?”`); glad(); pop(); }
+/* ---------- connecting Spotify ---------- */
+const tuneBusy = (on, msg = '') => { $('tGo').disabled = on; $('tGo').textContent = on ? 'Waiting for Spotify' : 'Connect Spotify'; $('tMsg').textContent = msg; layout(); };
+function onSpotify(x) {
+  if (x.open) { setLink(true); $('link').classList.add('tune'); $('lHead').textContent = 'Connect Spotify'; $('tUri').textContent = x.uri; $('tId').value = x.id || ''; tuneBusy(false); $('tId').focus({ preventScroll: true }); return; }
+  if (x.err) return tuneBusy(false, x.err); setLink(false); showHeard('Spotify is connected', '', false, false, `Try “${S.settings.wake ? S.settings.call + ', ' : ''}play Bryant Barnes”.`); glad(); pop();
+}
+$('tPage').onclick = () => nudge.send('spotifyPage'); $('tCopy').onclick = () => { nudge.send('spotifyCopy'); $('tCopy').textContent = 'Copied'; setTimeout(() => { $('tCopy').textContent = 'Copy the address'; }, 1600); };
+$('tForm').onsubmit = (e) => { e.preventDefault(); const v = $('tId').value.trim(); if (!v) return $('tId').focus(); tuneBusy(true, 'Press Agree on the page that just opened.'); nudge.send('spotify', v); };
+/* ---------- news from a longer job: never cuts you off while you're speaking ---------- */
+let asked = null; // a question the job is still waiting on: if something else takes its place, it comes back
+setInterval(() => { if (asked && !voice && !heard && !open && !linking && !news.length && Date.now() - asked.at > (asked.cut ? 0 : 12e4)) jobNews('ask', asked.x); }, 1200);
+let news = []; const jobNews = (type, x) => { news.push([type, x]); tellNews(); };
+function tellNews() {
+  if (!news.length) return; if (voice || linking || (heard && Date.now() - heard.t0 < 2500) || heard?.ask) return void setTimeout(tellNews, 700); const [type, x] = news.shift(); if (open) setOpen(false);
+  const rows = (l) => l.slice(0, 6).map((t) => `<li><b>${esc(t)}</b></li>`).join('') + (l.length > 6 ? `<li class="plain">and ${l.length - 6} more</li>` : '');
+  if (type === 'ask') { showHeard('Shall I?', rows(x.ask), false, false, x.reply || '', x.ask); heard.job = true; asked = { x, at: Date.now(), cut: true }; } else { showHeard(x.short ? 'Not all of it' : x.did.length || x.changes.length ? 'All done' : 'Guru', rows([...x.did, ...x.changes.map((c) => ({ add: 'Added: ', update: 'Changed: ', done: 'Done: ', delete: 'Removed: ' }[c.action] + c.title))]), x.changes.length > 0, false, x.reply || ''); glad(); chime?.(); }
+  if (news.length) setTimeout(tellNews, 3000);
+}
 $('pillMic').onclick = $('mic').onclick = () => startVoice(); $('vStop').onclick = () => stopVoice(); $('vCancel').onclick = () => stopVoice(true);
-$('hUndo').onclick = () => { nudge.send(heard?.update ? 'mic' : heard?.ask ? 'no' : 'undo', heard?.update ? micBad : undefined); heard = null; nudge.send('voice', 'idle'); draw(); };
-$('hMore').onclick = () => { if (heard?.update) { heard.ask = false; $('hMore').lastElementChild.textContent = 'Updating'; return nudge.send('applyUpdate'); } if (heard?.ask) { confirming = true; heard.ask = false; $('hMore').lastElementChild.textContent = 'Doing it'; return nudge.send('yes'); } if (heard?.settings) { nudge.send('micSettings'); heard = null; nudge.send('voice', 'idle'); draw(); } else startVoice(); };
+$('hUndo').onclick = () => { if (heard?.ask) asked = null; nudge.send(heard?.update ? 'mic' : heard?.ask ? 'no' : 'undo', heard?.update ? micBad : undefined); heard = null; nudge.send('voice', 'idle'); draw(); };
+$('hMore').onclick = () => { if (heard?.update) { heard.ask = false; $('hMore').lastElementChild.textContent = 'Updating'; return nudge.send('applyUpdate'); } if (heard?.ask) { confirming = true; heard.ask = false; $('hMore').lastElementChild.textContent = 'Doing it'; asked = null; return nudge.send('yes'); } if (heard?.settings) { nudge.send('micSettings'); heard = null; nudge.send('voice', 'idle'); draw(); } else startVoice(); };
 
 const deck = makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, rep, state: () => S, layout, draw, isOpen: () => open, setOpen, startVoice, mirrorOut: () => mirrorOut(), busy: () => !!(voice || heard || linking || ringing().length), pop: () => pop() });
 
@@ -305,10 +323,13 @@ $('pill').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preve
 
 nudge.on((type, x) => {
   if (type === 'ping') return nudge.send('pong', { voice: !!voice, drag: !!d?.on });
+  if (type === 'job') { if (!x || x.text !== 'Waiting for your yes') asked = null; if (!x) news = news.filter(([t]) => t !== 'ask'); if (!x && heard?.ask && heard.job) { heard = null; draw(); } deck.job(x); return; }
+  if (type === 'ask' || type === 'finished') return jobNews(type, x);
+  if (type === 'spotify') return onSpotify(x);
   if (deck.on(type, x)) return;
   if (type === 'avatar') setOut(x.v === 'out', x.quick);
   else if (type === 'obeyed') { release(); voice = null; heard = null; clearTimeout(heardT); nudge.send('voice', 'idle'); draw(); }
-  else if (type === 'press') { if (x === 'snooze') document.querySelector('[data-snooze="10"]').click(); else if (['done', 'hMore', 'hUndo', 'vStop', 'vCancel'].includes(x)) $(x).click(); }
+  else if (type === 'press') { if (x === 'snooze') document.querySelector('[data-snooze="10"]').click(); else if (x === 'jobStop') nudge.send('stopJob'); else if (['done', 'hMore', 'hUndo', 'vStop', 'vCancel'].includes(x)) $(x).click(); }
   else if (type === 'thud') thud();
   else if (type === 'scale') { scale = x; $('shadow').style.setProperty('--k', x); }
   else if (type === 'hovered') hovered = x;

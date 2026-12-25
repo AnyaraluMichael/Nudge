@@ -1,6 +1,6 @@
 // The island's living parts: the pill that changes with what's going on, and the wide panel behind it.
 export function makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, state, layout, draw, isOpen, setOpen, startVoice, busy, pop, mirrorOut }) {
-  let media = null, timer = null, weather = null, tray = [], stats = null, battery = null, flash = null, flashT, tab = 'home', month = null, picked = null, kind = '', placing = false, tint = '#fff';
+  let media = null, job = null, timer = null, weather = null, tray = [], stats = null, battery = null, flash = null, flashT, tab = 'home', month = null, picked = null, kind = '', placing = false, tint = '#fff';
   const set = (el, html) => { if (el._h !== html) { el.innerHTML = el._h = html; return true; } };
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const clock = (s) => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
@@ -16,11 +16,12 @@ export function makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, state, 
   /* ---------- the pill: one thing at a time, the most pressing first ---------- */
   function now() {
     const S = state(), next = S.tasks.filter((t) => at(t) && !t.ringing).sort((a, b) => at(a) - at(b))[0];
-    if (flash) return 'flash'; if (timer) return 'timer'; if (next && at(next) - Date.now() < 6e5) return 'soon'; if (media?.playing) return 'music'; return S.tasks.length ? 'task' : 'idle';
+    if (flash) return 'flash'; if (job) return 'job'; if (timer) return 'timer'; if (next && at(next) - Date.now() < 6e5) return 'soon'; if (media?.playing) return 'music'; return S.tasks.length ? 'task' : 'idle';
   }
   function pill() {
     const S = state(), k = now(), timed = S.tasks.filter(at).sort((a, b) => at(a) - at(b)), loose = S.tasks.filter((t) => !at(t)); let lead = '', text = '', side = '', mini = '', more = '';
     if (k === 'flash') { lead = flash.lead || ''; text = flash.text; side = flash.side || ''; }
+    else if (k === 'job') { lead = '<i class="spin"></i>'; text = job.text; side = `<em>Step ${job.n}</em>`; }
     else if (k === 'timer') { lead = ringSvg(left() / timer.total); text = timer.label || (timer.paused ? 'Paused' : 'Timer'); side = `<b class="big">${count()}</b>`; }
     else if (k === 'music') { lead = art('s'); text = media.title; }
     else if (k === 'idle') { const d = new Date(); text = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); side = `<b class="big">${time(d)}</b>`; if (weather) mini = `${skyIcon(weather.code, weather.day)}<em>${weather.t}°</em>`; }
@@ -162,7 +163,8 @@ export function makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, state, 
   setInterval(() => { if (!isOpen() && now() === 'idle') { pill(); layout(); } if (isOpen() && (tab === 'home')) nudge.send('stats'); }, 5000);
   go('home', true);
   return {
-    brief() { const k = now(), m = !!media?.playing; return k === 'flash' ? { k: 'flash', head: flash.text, side: battery && /plug|charg|batter/i.test(flash.text) ? `${Math.round(battery.level * 100)}%` : '', music: m } : k === 'timer' ? { k: 'timer', head: count(), say: '', music: m } : { music: m }; },
+    job(x) { job = x; draw(); mirrorOut(); },
+    brief() { const k = now(), m = !!media?.playing; return k === 'flash' ? { k: 'flash', head: flash.text, side: battery && /plug|charg|batter/i.test(flash.text) ? `${Math.round(battery.level * 100)}%` : '', music: m } : k === 'job' ? { k: 'job', head: job.text, side: `Step ${job.n}`, btns: [{ id: 'jobStop', label: 'Stop' }], music: m } : k === 'timer' ? { k: 'timer', head: count(), say: '', music: m } : { music: m }; },
     pill, showsMark: () => showsMark(), home, go, tab: () => tab, startTab: () => (timer ? 'timer' : 'home'),
     opened(v) { if (v) { picked = null; if (tab === 'mirror') mirror(true); if (tab === 'tray') shelf(); all(); nudge.send('stats'); } else { mirror(false); if (tab === 'mirror' || tab === 'power') go('home', true); } },
     on(type, x) {
