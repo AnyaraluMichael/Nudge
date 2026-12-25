@@ -57,23 +57,39 @@ function drawAlert() {
   $('aMore').textContent = r.length > 1 ? `${r.length} due` : '';
   $('aTitle').textContent = t.title;
 }
-let last = '', docked = true;
+let last = '', docked = true, out = false, outT = 0, told = '', hovered = false;
+/* ---------- when the avatar is out he does the showing: this passes on what the island would have said ---------- */
+function mirrorOut() {
+  if (!out) return; const m = mode(), tx = (id) => $(id).textContent.trim(); let x = null;
+  if (m === 'voice') x = { k: 'voice', head: tx('vText'), btns: voice.stage === 'listen' ? [{ id: 'vStop', label: 'Done', main: true }, { id: 'vCancel', label: 'Cancel' }] : [{ id: 'vCancel', label: 'Cancel' }] };
+  else if (m === 'heard') x = { k: 'heard', head: tx('hHead') === 'Guru' ? '' : tx('hHead'), say: tx('hSay'), items: [...$('hList').children].map((l) => { const b = l.querySelector('b'), s = l.querySelector('span'), i = l.querySelector('i'); return b ? { b: (i ? i.textContent + ': ' : '') + b.textContent, s: s?.textContent || '', plain: !!s?.classList.contains('plain') } : { s: l.textContent, plain: true }; }), btns: [...(heard.ask || heard.settings || heard.update ? [{ id: 'hMore', label: tx('hMore'), main: true }] : []), ...($('hUndo').hidden ? [] : [{ id: 'hUndo', label: tx('hUndo') }])] };
+  else if (m === 'alert') x = { k: 'alert', id: $('alert').dataset.id, head: tx('aTitle'), side: tx('aMore'), say: tx('aWhen'), btns: [{ id: 'done', label: 'Done', main: true }, { id: 'snooze', label: '+10 min' }] };
+  else if (m === 'pill') x = deck.brief(); else x = { music: false };
+  const k = JSON.stringify(x); if (k !== told) { told = k; nudge.send('avScene', x); }
+}
+function setOut(v, quick) { // the notch melts down, then he drops out of it; coming back it grows again
+  clearTimeout(outT); told = ''; const melt = v && !quick && !matchMedia('(prefers-reduced-motion: reduce)').matches; out = v; island.classList.toggle('gone', v); $('shadow').classList.toggle('gone', v); last = '';
+  if (v) { heard = null; if (open) setOpen(false); }
+  if (melt) { $('shadow').classList.add('melt'); const t = docked ? 0 : 60; island.style.clipPath = `inset(0px ${(W - 150) / 2}px ${520 - 190}px ${(W - 150) / 2}px round ${t}px ${t}px 75px 75px)`; outT = setTimeout(() => { island.style.clipPath = `inset(0px ${(W - 110) / 2}px 520px ${(W - 110) / 2}px round 0px 0px 55px 55px)`; outT = setTimeout(() => { $('shadow').classList.remove('melt'); last = ''; draw(); mirrorOut(); }, 300); }, 300); nudge.send('size', { w: 0, h: 0, mode: 'out' }); }
+  else { $('shadow').classList.remove('melt'); draw(); mirrorOut(); }
+}
 function layout(instant) {
-  const m = mode(), narrow = (W - NARROW) / 2; let w = NARROW, h, r, av, show = true; const mark = (x, y, s) => (wide ? [x, y, s / 64] : [x + 2, y + 4, (s - 8) / 64]);
+  if ($('shadow').classList.contains('melt')) return; const m = mode(), narrow = (W - NARROW) / 2, away = out && m !== 'panel' && m !== 'link'; let w = NARROW, h, r, av, show = true; const mark = (x, y, s) => (wide ? [x, y, s / 64] : [x + 2, y + 4, (s - 8) / 64]);
   if (m === 'pill') { w = Math.ceil($('pill').offsetWidth); h = docked ? 38 : 44; r = docked ? 18 : 22; av = wide ? [(W - w) / 2 + 12, h / 2 - 18, 36 / 64] : [(W - w) / 2 + 10, h / 2 - 15, 30 / 64]; show = deck.showsMark(); }
   else if (m === 'panel') { w = 640; h = Math.ceil($('panel').offsetHeight); r = 30; av = mark((W - w) / 2 + 20, 8, 40); }
   else if (m === 'voice') { w = 320; h = 68; r = 34; av = [(W - w) / 2 + 14, 12, 44 / 64]; }
   else if (m === 'heard') { h = Math.ceil($('heard').offsetHeight); r = 32; av = mark(narrow + 18, 13, 46); }
   else if (m === 'link') { h = Math.ceil($('link').offsetHeight); r = 30; av = mark(narrow + 18, 11, 46); }
   else { h = Math.ceil($('alert').offsetHeight); r = 32; av = [narrow + 20, 20, 1]; }
-  const key = [m, w, h, wide, docked, show].join(); if (key === last) return;
+  $('shadow').classList.toggle('gone', away); if (away) { w = 120; h = 0; show = false; }
+  const key = [m, w, h, wide, docked, show, away].join(); if (key === last) return;
   last = key;
   if (instant) { $('shadow').classList.add('instant'); requestAnimationFrame(() => requestAnimationFrame(() => $('shadow').classList.remove('instant'))); }
   island.dataset.mode = $('shadow').dataset.mode = m; $('shadow').classList.toggle('docked', docked); avatar.classList.toggle('away', !show);
   const x = (W - w) / 2, t = docked ? 0 : r; island.style.clipPath = `inset(0px ${x}px ${520 - h}px ${x}px round ${t}px ${t}px ${r}px ${r}px)`;
   $('flareL').style.transform = `translateX(${x - 13}px)`; $('flareR').style.transform = `translateX(${W - x - 1}px)`;
   avatar.style.transform = `translate(${av[0]}px,${av[1]}px) scale(${av[2]})`;
-  nudge.send('size', { w, h, mode: m, instant });
+  nudge.send('size', away ? { w: 0, h: 0, mode: 'out', instant } : { w, h, mode: m, instant });
 }
 function draw(instant) {
   wide = wideNow() && !S.photo; document.body.classList.toggle('wide', wide); avatar.classList.toggle('is-23', wide); avatar.classList.toggle('light', S.settings.look === 'light');
@@ -81,7 +97,7 @@ function draw(instant) {
   avatar.classList.toggle('sleep', !S.tasks.length && mode() === 'pill');
   const s = S.settings, root = document.documentElement.style;
   if (s.color) { root.setProperty('--skin', s.color[0]); root.setProperty('--face', s.color[1]); }
-  avatar.classList.toggle('has-photo', !!S.photo); $('photo').hidden = !S.photo; if (S.photo && $('photo').src !== S.photo) $('photo').src = S.photo;
+  mirrorOut(); avatar.classList.toggle('has-photo', !!S.photo); $('photo').hidden = !S.photo; if (S.photo && $('photo').src !== S.photo) $('photo').src = S.photo;
 }
 function setOpen(v, instant, tab) {
   if (v && tab) deck.go(tab, true); if (v === open) return v && draw(instant); open = v; deck.opened(v);
@@ -102,6 +118,7 @@ function chime() {
   }));
 }
 function pop() { if (S.settings.mute) return; ac = ac || new AudioContext(); const o = ac.createOscillator(), v = ac.createGain(), t = ac.currentTime + .02; o.frequency.setValueAtTime(660, t); o.frequency.setValueAtTime(988, t + .07); v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(.12, t + .01); v.gain.exponentialRampToValueAtTime(.0001, t + .3); o.connect(v).connect(ac.destination); o.start(t); o.stop(t + .35); }
+function thud() { if (S.settings.mute) return; ac = ac || new AudioContext(); const o = ac.createOscillator(), v = ac.createGain(), t = ac.currentTime + .01; o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(42, t + .16); v.gain.setValueAtTime(.38, t); v.gain.exponentialRampToValueAtTime(.0001, t + .24); o.connect(v).connect(ac.destination); o.start(t); o.stop(t + .26); } // he lands
 function ring() { avatar.classList.remove('ringing', 'glad-now'); void avatar.offsetWidth; avatar.classList.add('ringing'); chime(); }
 
 /* ---------- input ---------- */
@@ -178,7 +195,7 @@ function onAudio(data) {
   const v = voice; if (!v) { if (S.settings.wake) nudge.send('wakeAudio', data); return; }
   if (v.stage !== 'listen') return; nudge.send('audio', data);
   let e = 0; for (const x of data) e += x * x; levels.push(Math.min(1, Math.sqrt(e / data.length) * 5)); levels.shift();
-  bars.forEach((b, i) => { b.style.transform = `scaleY(${.14 + .86 * levels[i]})`; }); if (Date.now() - v.t0 > 9e4) stopVoice();
+  if (out) nudge.send('avLevel', levels.slice(-14)); bars.forEach((b, i) => { b.style.transform = `scaleY(${.14 + .86 * levels[i]})`; }); if (Date.now() - v.t0 > 9e4) stopVoice();
 }
 async function startVoice(woken) {
   woken = woken === true; if (voice) return voice.stage === 'listen' && !woken ? stopVoice() : null;
@@ -193,11 +210,11 @@ function release() { if (!S.settings.wake) closeMic(); avatar.classList.remove('
 function stopVoice(cancel) {
   const v = voice; if (!v) return; release();
   if (cancel) { if (v.stage === 'think') nudge.send('stopThinking'); voice = null; nudge.send('voice', 'cancel'); return draw(); }
-  if (v.stage !== 'listen') return; v.stage = 'think'; $('vText').textContent = 'Writing it down'; $('voice').classList.add('thinking'); bars.forEach((b, i) => { b.style.transform = ''; b.style.animationDelay = `${i * 40}ms`; }); nudge.send('voice', 'stop');
+  if (v.stage !== 'listen') return; v.stage = 'think'; $('vText').textContent = 'Writing it down'; $('voice').classList.add('thinking'); bars.forEach((b, i) => { b.style.transform = ''; b.style.animationDelay = `${i * 40}ms`; }); nudge.send('voice', 'stop'); mirrorOut();
 }
 function onLevel({ spoken, quiet, need = 2.4 }) { // finishes by itself after a pause
   if (!voice || voice.stage !== 'listen') return; if (spoken > .2) $('vText').textContent = quiet > 1.2 && need > 2 ? 'Go on' : 'Listening';
-  if ((spoken > .3 && quiet > need) || (spoken <= .3 && quiet > (voice.woken ? 5 : 8))) stopVoice();
+  mirrorOut(); if ((spoken > .3 && quiet > need) || (spoken <= .3 && quiet > (voice.woken ? 5 : 8))) stopVoice();
 }
 function showHeard(head, items, undoable, settings, say = '', ask = null) {
   $('hSay').textContent = say;
@@ -208,10 +225,10 @@ function showHeard(head, items, undoable, settings, say = '', ask = null) {
 let newer = '';
 function offerUpdate() { // waits for a quiet moment
   if (!newer || voice || heard || linking || open || ringing().length) return; const v = newer; newer = '';
-  showHeard('Update ready', '', false, false, `Guru ${v} has downloaded. Updating takes a few seconds and keeps everything.`, ['x']); heard.update = true; $('hUndo').textContent = 'Later'; $('hMore').lastElementChild.textContent = 'Update now'; layout();
+  showHeard('Update ready', '', false, false, `Guru ${v} has downloaded. Updating takes a few seconds and keeps everything.`, ['x']); heard.update = true; $('hUndo').textContent = 'Later'; $('hMore').lastElementChild.textContent = 'Update now'; layout(); mirrorOut();
 }
 setInterval(offerUpdate, 5000);
-function closeHeard() { if (!heard) return; if ($('heard').matches(':hover') && Date.now() - heard.t0 < 20000) { heardT = setTimeout(closeHeard, 2000); return; } heard = null; nudge.send('voice', 'idle'); draw(); }
+function closeHeard() { if (!heard) return; if ((hovered || $('heard').matches(':hover')) && Date.now() - heard.t0 < 20000) { heardT = setTimeout(closeHeard, 2000); return; } heard = null; nudge.send('voice', 'idle'); draw(); }
 const fail = (msg, settings) => { nudge.send('voice', 'cancel'); showHeard(settings || msg.startsWith('No') ? 'Can’t hear you' : 'Didn’t catch that', `<li class="plain">${esc(msg)}</li>`, false, settings); };
 const CALLED = /^\W*(?:(?:hey|hay|hi|he|eh|a|okay|ok|and)\W+)?(?:mich\w*|mi[ck][ae]\w+|mi[ck]\w*l|mike|maik\w+|myk\w+|my ?(?:kel|kal|cal|call|kill|cole|coal)|g[ouae]\w{0,2}r\w{1,3}|kuru|juru)\b/i; // was it really my name?
 const CALL = /^\W*(?:(?:hey|hay)\W+(?!remind|what|open|call|can|set|i\b)[\w']+|(?:(?:hi|he|a|okay|ok|and|they)\W+)?(?:mich(?:ae|ea|e)l(?:'?s)?|mikael|mikel|mike|guru'?s?|gooroo|gooru|guroo|goru|garou|kuru|gurru|juru))\b\W*/i;
@@ -223,10 +240,10 @@ function saveHere(text, note = '') { // no Claude: file it with the built-in rul
   nudge.send('addMany', list); showHeard(list.length === 1 ? 'Got it' : `Got it, ${list.length} reminders`, list.map((p) => line('', p)).join(''), true, false, note); glad(); pop();
 }
 function onText(text) {
-  const v = voice; if (!v) return; if (v.woken) { const called = CALLED.test(text); text = text.replace(CALL, ''); if (!called && !/\b(?:remind|remember|forget|guru|add|buy|call|send|timer|music|song|weather|battery)\b/i.test(text) && !QUESTION.test(text) && !DOING.test(text) && !parseMany(text).some((p) => p.due)) text = ''; } // overheard, not meant for me
+  const v = voice; if (!v) return; if (v.woken) { const called = CALLED.test(text); text = text.replace(CALL, ''); if (!called && !/\b(?:remind|remember|forget|guru|add|buy|call|send|timer|music|song|weather|battery|avatar|mascot|step out|come here|go back)\b/i.test(text) && !QUESTION.test(text) && !DOING.test(text) && !parseMany(text).some((p) => p.due)) text = ''; } // overheard, not meant for me
   if (!/[a-z0-9]{2}/i.test(text)) { if (!v.woken) return fail('Say it again, a little closer to the microphone.'); release(); voice = null; nudge.send('voice', 'idle'); return draw(); }
-  v.stage = 'think'; v.text = text; $('vText').textContent = 'Thinking'; $('voice').classList.add('thinking'); nudge.send('think', text);
-  setTimeout(() => { if (voice === v) $('vText').textContent = 'Still on it'; }, 9000);
+  v.stage = 'think'; v.text = text; $('vText').textContent = 'Thinking'; $('voice').classList.add('thinking'); mirrorOut(); nudge.send('think', text);
+  setTimeout(() => { if (voice === v) $('vText').textContent = 'Still on it'; mirrorOut(); }, 9000);
 }
 function onThought(x) {
   const had = voice?.stage === 'think' ? voice : confirming ? { text: '' } : null; confirming = false; if (!had) return;
@@ -250,7 +267,7 @@ $('pillMic').onclick = $('mic').onclick = () => startVoice(); $('vStop').onclick
 $('hUndo').onclick = () => { nudge.send(heard?.update ? 'mic' : heard?.ask ? 'no' : 'undo', heard?.update ? micBad : undefined); heard = null; nudge.send('voice', 'idle'); draw(); };
 $('hMore').onclick = () => { if (heard?.update) { heard.ask = false; $('hMore').lastElementChild.textContent = 'Updating'; return nudge.send('applyUpdate'); } if (heard?.ask) { confirming = true; heard.ask = false; $('hMore').lastElementChild.textContent = 'Doing it'; return nudge.send('yes'); } if (heard?.settings) { nudge.send('micSettings'); heard = null; nudge.send('voice', 'idle'); draw(); } else startVoice(); };
 
-const deck = makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, rep, state: () => S, layout, draw, isOpen: () => open, setOpen, startVoice, busy: () => !!(voice || heard || linking || ringing().length), pop: () => pop() });
+const deck = makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, rep, state: () => S, layout, draw, isOpen: () => open, setOpen, startVoice, mirrorOut: () => mirrorOut(), busy: () => !!(voice || heard || linking || ringing().length), pop: () => pop() });
 
 /* ---------- drag anywhere that isn't a control ---------- */
 let d = null;
@@ -265,7 +282,12 @@ $('pill').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preve
 
 nudge.on((type, x) => {
   if (deck.on(type, x)) return;
-  if (type === 'dock') { docked = !!x; layout(); }
+  if (type === 'avatar') setOut(x.v === 'out', x.quick);
+  else if (type === 'obeyed') { release(); voice = null; heard = null; clearTimeout(heardT); nudge.send('voice', 'idle'); draw(); }
+  else if (type === 'press') { if (x === 'snooze') document.querySelector('[data-snooze="10"]').click(); else if (['done', 'hMore', 'hUndo', 'vStop', 'vCancel'].includes(x)) $(x).click(); }
+  else if (type === 'thud') thud();
+  else if (type === 'hovered') hovered = x;
+  else if (type === 'dock') { docked = !!x; layout(); }
   else if (type === 'show') { release(); voice = null; nudge.send('voice', 'idle'); setOpen(true, false, x.show); }
   else if (type === 'state') { const w = S.settings.wake; S = x; draw(); if (w !== x.settings.wake) armWake(); }
   else if (type === 'thought') onThought(x);

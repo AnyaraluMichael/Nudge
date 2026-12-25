@@ -1,5 +1,5 @@
 // The island's living parts: the pill that changes with what's going on, and the wide panel behind it.
-export function makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, state, layout, draw, isOpen, setOpen, startVoice, busy, pop }) {
+export function makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, state, layout, draw, isOpen, setOpen, startVoice, busy, pop, mirrorOut }) {
   let media = null, timer = null, weather = null, tray = [], stats = null, battery = null, flash = null, flashT, tab = 'home', month = null, picked = null, kind = '', placing = false, tint = '#fff';
   const set = (el, html) => { if (el._h !== html) { el.innerHTML = el._h = html; return true; } };
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -67,7 +67,7 @@ export function makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, state, 
     c.push(`<button class="chip" data-go="timer">${timer ? ringSvg(left() / timer.total, 18, 2.5) : icon('timer')}${timer ? `<b class="tn">${count()}</b>` : '<span>Timer</span>'}</button>`);
     if (b) c.push(`<span class="chip flat" title="Battery">${cell(b)}<b>${Math.round(b.level * 100)}%</b></span>`);
     if (stats) c.push(`<span class="chip flat" title="Memory in use">${ringSvg(stats.mem / 100, 18, 2.5)}<span>Memory</span><b>${stats.mem}%</b></span>`);
-    c.push(`<button class="chip end" data-go="mirror" aria-label="Mirror" title="Mirror">${icon('mirror')}</button><button class="chip" data-go="power" aria-label="Power" title="Lock, sleep, restart, shut down">${icon('power')}</button>`); set($('chips'), c.join(''));
+    c.push(`<button class="chip end" id="stepOut" aria-label="Step out" title="Your avatar steps out onto the screen">${icon('walk')}</button><button class="chip" data-go="mirror" aria-label="Mirror" title="Mirror">${icon('mirror')}</button><button class="chip" data-go="power" aria-label="Power" title="Lock, sleep, restart, shut down">${icon('power')}</button>`); set($('chips'), c.join(''));
   }
   function home(list) {
     const l = list.slice(0, 3); set($('hNext'), l.map((t) => `<li><button data-go="tasks"><span>${t.ringing ? 'Now' : at(t) ? esc(soon(at(t))) : 'Any time'}</span><b>${esc(t.title)}</b></button></li>`).join('') || '<li class="none">Nothing to remember</li>'); all();
@@ -130,7 +130,7 @@ export function makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, state, 
   $('hSpeak').onclick = () => startVoice();
   $('panel').addEventListener('click', (e) => {
     const q = (s) => e.target.closest(s); let b;
-    if ((b = q('[data-go]'))) go(b.dataset.go); else if ((b = q('[data-m]'))) { nudge.send('media', { do: b.dataset.m }); if (b.dataset.m === 'toggle' && media) { media = { ...media, pos: pos(), at: Date.now(), playing: !media.playing }; music(); } }
+    if (q('#stepOut')) { setOpen(false); nudge.send('avOut'); } else if ((b = q('[data-go]'))) go(b.dataset.go); else if ((b = q('[data-m]'))) { nudge.send('media', { do: b.dataset.m }); if (b.dataset.m === 'toggle' && media) { media = { ...media, pos: pos(), at: Date.now(), playing: !media.playing }; music(); } }
     else if (q('#mBar.seek')) { const r = $('mBar').getBoundingClientRect(), x = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * media.dur; media = { ...media, pos: x, at: Date.now() }; nudge.send('media', { do: 'seek', x }); progress(); }
     else if ((b = q('[data-d]'))) { const [y, m, d] = b.dataset.d.split('-').map(Number); picked = new Date(y, m - 1, d); if (tab === 'calendar') { month = new Date(y, m - 1, 1); calendar(); } else strip(); }
     else if ((b = q('[data-mv]'))) { const m = month || new Date((picked || today()).getFullYear(), (picked || today()).getMonth(), 1); month = new Date(m.getFullYear(), m.getMonth() + +b.dataset.mv, 1); calendar(); }
@@ -158,10 +158,11 @@ export function makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, state, 
     const i = new Image(); i.onload = () => { const c = document.createElement('canvas'); c.width = c.height = 24; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(i, 0, 0, 24, 24); const d = x.getImageData(0, 0, 24, 24).data; let best = [255, 255, 255], top = 0; for (let k = 0; k < d.length; k += 4) { const mx = Math.max(d[k], d[k + 1], d[k + 2]), mn = Math.min(d[k], d[k + 1], d[k + 2]), s = (mx - mn) * (mx / 255); if (s > top) { top = s; best = [d[k], d[k + 1], d[k + 2]]; } } if (top < 40) best = [255, 255, 255]; const l = Math.max(...best), f = l < 215 ? 215 / Math.max(1, l) : 1; tint = `rgb(${best.map((v) => Math.min(255, Math.round(v * f + (255 - v * f) * .12))).join()})`; document.documentElement.style.setProperty('--tint', tint); }; i.src = src;
   }
 
-  setInterval(() => { if (timer && !timer.paused) { if (!isOpen()) { pill(); layout(); } else if (tab === 'timer') timing(); else if (tab === 'home') chips(); } if (isOpen() && tab === 'home') progress(); }, 250);
+  setInterval(() => { if (timer && !timer.paused) { if (!isOpen()) { pill(); layout(); mirrorOut(); } else if (tab === 'timer') timing(); else if (tab === 'home') chips(); } if (isOpen() && tab === 'home') progress(); }, 250);
   setInterval(() => { if (!isOpen() && now() === 'idle') { pill(); layout(); } if (isOpen() && (tab === 'home')) nudge.send('stats'); }, 5000);
   go('home', true);
   return {
+    brief() { const k = now(), m = !!media?.playing; return k === 'flash' ? { k: 'flash', head: flash.text, side: battery && /plug|charg|batter/i.test(flash.text) ? `${Math.round(battery.level * 100)}%` : '', music: m } : k === 'timer' ? { k: 'timer', head: count(), say: '', music: m } : { music: m }; },
     pill, showsMark: () => showsMark(), home, go, tab: () => tab, startTab: () => (timer ? 'timer' : 'home'),
     opened(v) { if (v) { picked = null; if (tab === 'mirror') mirror(true); if (tab === 'tray') shelf(); all(); nudge.send('stats'); } else { mirror(false); if (tab === 'mirror' || tab === 'power') go('home', true); } },
     on(type, x) {

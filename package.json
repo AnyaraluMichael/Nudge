@@ -1,10 +1,10 @@
 {
  "name": "nudge",
- "version": "2.0.0",
+ "version": "2.1.0",
  "description": "A reminder that sits on top of your screen until you deal with it",
  "main": "app/main.js",
  "scripts": {
-  "build": "esbuild src/renderer.js --bundle --minify --outfile=app/renderer.js && esbuild src/main.js --bundle --platform=node --external:electron --external:electron-updater --outfile=app/main.js && esbuild src/ears.js --bundle --platform=node --external:sherpa-onnx-node --outfile=app/ears.js && esbuild src/wake.js --bundle --platform=node --external:sherpa-onnx-node --outfile=app/wake.js",
+  "build": "esbuild src/renderer.js --bundle --minify --outfile=app/renderer.js && esbuild src/buddy.js --bundle --minify --outfile=app/buddy.js && esbuild src/main.js --bundle --platform=node --external:electron --external:electron-updater --outfile=app/main.js && esbuild src/ears.js --bundle --platform=node --external:sherpa-onnx-node --outfile=app/ears.js && esbuild src/wake.js --bundle --platform=node --external:sherpa-onnx-node --outfile=app/wake.js",
   "start": "npm run build && electron .",
   "dist": "npm run build && electron-builder --win nsis --x64 --publish never"
  },

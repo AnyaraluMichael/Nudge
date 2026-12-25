@@ -1,6 +1,6 @@
 const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, globalShortcut, dialog, powerMonitor, utilityProcess, safeStorage, shell, session } = require('electron');
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { nextOccurrence, clearCut } = require('./parse'), brain = require('./brain'), hands = require('./hands'), life = require('./life');
+const { nextOccurrence, clearCut } = require('./parse'), brain = require('./brain'), hands = require('./hands'), life = require('./life'), avatar = require('./avatar'), { words } = require('./avatar-words');
 const WIN_W = 760, WIN_H = 580, TOP = 12, MIN = 6e4;
 const KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Control+Alt+R', 'F9'], LIST_KEY = 'Control+Alt+N', pretty = (k) => k.replace('Control', 'Ctrl').replace(/\+/g, ' + ');
 const PHRASES = [{ id: 'hey-michael', say: 'Hey Michael' }, { id: 'michael', say: 'Michael' }, { id: 'hey-guru', say: 'Hey Guru' }], phrase = () => PHRASES.find((p) => p.id === db.settings.phrase) || PHRASES[0];
@@ -68,6 +68,7 @@ const on = {
   async think(text) {
     const id = ++thought, mine = () => id === thought;
     if (waiting && Date.now() - waiting.at < 9e4) { if (NO.test(text)) { waiting = null; return tell('thought', { reply: 'Okay, I’ve left it alone.', changes: [] }); } if (YES.test(text)) return on.yes(); } waiting = null;
+    const w = words(text, avatar.isOut()); if (w) { brain.cool(); tell('obeyed'); return avatar.act(w); }
     const l = life.quick(text);
     if (l) { brain.cool(); if (l.power) return tell('thought', { reply: 'Save anything you’re working on first.', changes: [], ask: hold([{ do: 'power', path: l.power, label: l.label }]) }); if (l.show) return tell('show', l); return tell('thought', { reply: l.reply || '', changes: [], did: l.did, brief: true, timer: l.timer }); }
     const q = await hands.quick(text).catch(() => null); if (!mine()) return;
@@ -103,7 +104,7 @@ const on = {
   signIn() { brain.openSignIn(); },
   getCode() { shell.openExternal('https://code.claude.com/docs/en/quickstart'); },
   applyUpdate() { if (update.state !== 'ready') return; save(); quitting = true; updater.quitAndInstall(true, true); },
-  mic(x) { micProblem = x; },
+  mic(x) { micProblem = x; }, av(type, x) { avatar.message(type, x); }, avScene(x) { avatar.scene(x); }, avLevel(x) { avatar.level(x); }, avOut() { avatar.act({ do: 'out' }); },
   media({ do: what, x }) { life.control(what, x); },
   timer({ do: what, x }) { life.timerDo(what, x); },
   battery(b) { life.setBattery(b); }, stats() { life.stats(); },
@@ -215,7 +216,7 @@ function poll() {
   pollT = setTimeout(poll, wait);
 }
 const top = () => { win.setAlwaysOnTop(true, 'screen-saver'); win.moveTop(); };
-function show() { if (!win.isVisible()) win.showInactive(); top(); }
+function show() { if (!win.isVisible()) win.showInactive(); top(); avatar.show(); }
 
 /* ---------- menu, tray ---------- */
 const startup = (v) => { db.settings.startup = v; save(); if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: v, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath }); };
@@ -236,6 +237,7 @@ const menu = () => {
   const s = db.settings, radio = (label, v) => ({ label, type: 'radio', checked: s.nag === v, click: () => { s.nag = v; commit(); } });
   return Menu.buildFromTemplate([
     { label: 'Speak a reminder', accelerator: keyOk ? s.key : undefined, registerAccelerator: false, click: talk },
+    { label: avatar.isOut() ? 'Go back in' : 'Step out onto my screen', click: () => { show(); avatar.act({ do: avatar.isOut() ? 'in' : 'out' }); } },
     { label: 'Open my list', accelerator: LIST_KEY, registerAccelerator: false, click: () => summon(true) },
     { type: 'separator' },
     ...(micProblem ? [{ label: micProblem, click: () => on.micSettings() }] : []),
@@ -244,6 +246,7 @@ const menu = () => {
     { label: 'Files', submenu: [{ label: 'Let Guru use my files', type: 'checkbox', checked: s.files, click: () => { s.files = !s.files; commit(); } }, { type: 'separator' }, ...hands.standard().map((d) => ({ label: path.basename(d), enabled: false })), ...s.extra.map((d) => ({ label: d, submenu: [{ label: 'Stop using this folder', click: () => { s.extra = s.extra.filter((x) => x !== d); commit(); } }] })), { type: 'separator' }, { label: 'Add a folder…', click: addFolder }] },
     { type: 'separator' },
     { label: 'Avatar', submenu: [...[['23, dark', 'mark'], ['23, light', 'light']].map(([label, look]) => ({ label, type: 'radio', checked: !photo && s.look === look, click: () => { s.look = look; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), ...Object.keys(COLORS).map((c) => ({ label: `Bell, ${c.toLowerCase()}`, type: 'radio', checked: !photo && s.look === 'bell' && s.color === c, click: () => { s.look = 'bell'; s.color = c; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), { type: 'separator' }, { label: 'Use my own picture…', type: photo ? 'checkbox' : 'normal', checked: !!photo, click: pickPhoto }] },
+    { label: 'Size on my screen', submenu: [['Small', 'small'], ['Normal', 'normal'], ['Big', 'big']].map(([label, v]) => ({ label, type: 'radio', checked: (s.avatarSize || 'normal') === v, click: () => { s.avatarSize = v; commit(); avatar.resize(); } })) },
     { label: 'Tasks with no time', submenu: [radio('Remind me every hour', 60), radio('Remind me every 2 hours', 120), radio('Remind me every 4 hours', 240), radio('Just stay on the island', 0)] },
     { label: 'Play a sound', type: 'checkbox', checked: !s.mute, click: () => { s.mute = !s.mute; commit(); } },
     { label: 'Start with Windows', type: 'checkbox', checked: !!s.startup, click: () => startup(!s.startup) },
@@ -251,7 +254,7 @@ const menu = () => {
     { label: 'Weather in °F', type: 'checkbox', checked: !!s.fahrenheit, click: () => { s.fahrenheit = !s.fahrenheit; commit(); life.refreshWeather(); } },
     { label: 'Position', submenu: [['Top left', 0], ['Top centre', .5], ['Top right', 1]].map(([label, w]) => ({ label, click: () => spot(w) })) },
     { label: 'Talk shortcut', submenu: KEYS.map((k) => ({ label: pretty(k), type: 'radio', checked: s.key === k, click: () => { s.key = k; keys(); commit(); } })) },
-    win.isVisible() ? { label: 'Hide until the next reminder', click: () => { tell('open', { v: false }); win.hide(); } } : { label: 'Show the island', click: show },
+    win.isVisible() ? { label: 'Hide until the next reminder', click: () => { tell('open', { v: false }); win.hide(); avatar.hide(); } } : { label: 'Show the island', click: show },
     { label: update.state === 'ready' ? `Install Guru ${update.v} now` : update.state === 'loading' ? `Downloading Guru ${update.v}${update.pct ? ` (${update.pct}%)` : ''}` : `Guru ${app.getVersion()}, check for updates`, enabled: update.state !== 'loading', click: () => { show(); update.state === 'ready' ? on.applyUpdate() : updates(true); } },
     { label: 'Quit Guru', click: () => { quitting = true; app.quit(); } },
   ]);
@@ -273,15 +276,16 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_w, p, cb) => cb(p === 'media')); session.defaultSession.setPermissionCheckHandler((_w, p) => p === 'media');
   if (db.settings.startup === null) startup(true);
   win = new BrowserWindow({ width: WIN_W, height: WIN_H, show: false, frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false, thickFrame: false, alwaysOnTop: true, title: 'Guru', ...(process.platform === 'win32' ? { type: 'toolbar' } : {}), webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false } });
-  life.init({ tell, db, save, onTimer(t) { const now = Date.now(); db.tasks.push({ id: crypto.randomUUID(), title: t.label ? `${t.label}: time’s up` : 'Time’s up', text: t.label || 'Timer', due: now, repeat: null, snooze: null, ringing: false, touched: now, timer: true }); } });
+  avatar.init({ tell, notch: () => cur || home, settings: () => db.settings, talk: () => { show(); tell('talk'); }, menu: () => on.menu(), quitting: () => quitting });
+  life.init({ tell, db, save, onFull: (v) => avatar.full(v), onTimer(t) { const now = Date.now(); db.tasks.push({ id: crypto.randomUUID(), title: t.label ? `${t.label}: time’s up` : 'Time’s up', text: t.label || 'Timer', due: now, repeat: null, snooze: null, ringing: false, touched: now, timer: true }); } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.on('render-process-gone', () => { if (!quitting) win.reload(); });
   win.loadFile(path.join(__dirname, 'index.html'));
   win.on('blur', () => { if (!menuOpen) tell('blur'); });
-  win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide(); } }); app.on('before-quit', () => { quitting = true; });
+  win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide(); } }); app.on('before-quit', () => { quitting = true; avatar.stop(); });
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'tray.png'))); trayTip();
   tray.on('click', () => summon(true)); tray.on('right-click', () => tray.popUpContextMenu(menu()));
-  for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => setTimeout(() => place(true), 300));
+  for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => setTimeout(() => { place(true); avatar.screens(); }, 300));
   powerMonitor.on('resume', () => { place(true); tick(); tell('rearm'); life.refreshWeather(); });
   setTimeout(life.begin, 1200); app.on('will-quit', () => life.stop());
   setTimeout(updates, 15000); setInterval(updates, 4 * 36e5); setTimeout(() => { hands.getApps().catch(() => {}); if (linked() === 'plan' && db.settings.files) hands.index(reach()); ears().postMessage({ type: db.settings.wake ? 'ready' : 'idle' }); }, 4000); setInterval(tick, 1000); setInterval(() => win.isVisible() && !menuOpen && win.setAlwaysOnTop(true, 'screen-saver'), 15000); poll();

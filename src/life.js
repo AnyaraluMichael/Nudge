@@ -1,7 +1,7 @@
 // Everything on the island that isn't a reminder: music, timer, weather, memory, the file tray and the power buttons.
 const { app, net, nativeImage, shell } = require('electron'), fs = require('fs'), path = require('path'), os = require('os'), { spawn } = require('child_process');
 const { normalise } = require('./speech');
-let tell = () => {}, db = null, save = () => {}, onTimer = () => {};
+let tell = () => {}, db = null, save = () => {}, onTimer = () => {}, onFull = () => {};
 
 /* ---------- music ---------- */
 let media = null, helper = null, falls = 0;
@@ -13,7 +13,7 @@ function startMedia() {
   c.on('close', () => { helper = null; media = null; tell('media', null); if (++falls < 6) setTimeout(startMedia, 3000 * falls); });
 }
 function heardMedia(m) {
-  if (m.ready) return; if (m.none || !m.title) { media = null; return tell('media', null); }
+  if (m.ready) return; if ('full' in m) return onFull(m.full); if (m.none || !m.title) { media = null; return tell('media', null); }
   const same = media && media.title === m.title && media.artist === m.artist; let art = same ? media.art : '';
   if (m.art) { try { const i = nativeImage.createFromBuffer(Buffer.from(m.art, 'base64')); if (!i.isEmpty()) { const { width: w, height: h } = i.getSize(), s = Math.min(w, h); art = 'data:image/jpeg;base64,' + i.crop({ x: (w - s) >> 1, y: (h - s) >> 1, width: s, height: s }).resize({ width: 168, height: 168, quality: 'best' }).toJPEG(86).toString('base64'); } } catch {} }
   media = { ...m, art, at: Date.now(), from: source(m.app) }; tell('media', media);
@@ -98,4 +98,4 @@ function quick(text) {
 }
 const facts = () => [media && `Playing: ${media.title}${media.artist ? ` by ${media.artist}` : ''} (${media.playing ? 'playing' : 'paused'})`, timer() && `Timer: ${spell(left())} left${timer().label ? ` for ${timer().label}` : ''}${timer().paused ? ', paused' : ''}`, weather && `Weather in ${weather.place}: ${weather.t}°, ${weather.sky.toLowerCase()}; next days ${weather.days.slice(1, 5).map((d) => `${d.d} ${d.sky.toLowerCase()} ${d.lo}-${d.hi}° rain ${d.rain}%`).join(', ')}`, battery && `Battery: ${Math.round(battery.level * 100)}%${battery.charging ? ' charging' : ''}`].filter(Boolean).join('\n');
 const stats = () => tell('stats', { mem: Math.round((1 - os.freemem() / os.totalmem()) * 100), user: (() => { try { return os.userInfo().username; } catch { return ''; } })(), host: os.hostname() });
-module.exports = { init(o) { ({ tell, db, save, onTimer } = o); }, begin() { startMedia(); refreshWeather(); tray(); tell('timer', timer()); }, resend() { tell('media', media); tell('weather', weather); tell('timer', timer()); tray(); }, stop() { falls = 99; helper?.stdin.end(); }, setBattery(b) { battery = b; }, control, timerDo, tick, setPlace, refreshWeather, tray, trayAdd, trayDrop, power, quick, facts, stats, duration, spell };
+module.exports = { init(o) { ({ tell, db, save, onTimer, onFull = onFull } = o); }, begin() { startMedia(); refreshWeather(); tray(); tell('timer', timer()); }, resend() { tell('media', media); tell('weather', weather); tell('timer', timer()); tray(); }, stop() { falls = 99; helper?.stdin.end(); }, setBattery(b) { battery = b; }, control, timerDo, tick, setPlace, refreshWeather, tray, trayAdd, trayDrop, power, quick, facts, stats, duration, spell };

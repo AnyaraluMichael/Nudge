@@ -26,7 +26,7 @@ jobs:
           New-Item -ItemType Directory -Force helper\bin | Out-Null
           & "$f\csc.exe" /nologo /optimize /target:exe /platform:x64 /out:helper\bin\guru-media.exe "/r:$($w.FullName)" "/r:$f\System.Runtime.WindowsRuntime.dll" "/r:$f\System.Runtime.dll" "/r:$f\System.Runtime.InteropServices.WindowsRuntime.dll" "/r:$f\System.Threading.Tasks.dll" helper\Media.cs
           if ($LASTEXITCODE) { exit 1 }; Get-Item helper\bin\guru-media.exe
-      - run: node test/speech.js && npm run build && npx electron test/hands.js && npm run dist
+      - run: node test/speech.js && node test/words.js && npm run build && npx electron test/hands.js && npm run dist
       - name: Install over an old copy that is still running
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
@@ -46,6 +46,8 @@ jobs:
           node test/windows.js "$GURU"
       - name: Play something and control it from the island
         run: node test/media.js "$GURU"
+      - name: Let the avatar out
+        run: node test/avatar.js "$GURU"
       - name: Update itself over the air
         run: |
           mkdir -p keep && mv dist/Guru-Setup.exe dist/Guru-Setup.exe.blockmap dist/latest.yml keep/

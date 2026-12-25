@@ -1,0 +1,24 @@
+// What you can say to the avatar. Returns { do, ... } or null. `out` is whether he is on the screen.
+const PLACE = /\b(?:top|upper|bottom|lower|left|right|middle|cent(?:er|re)|up|down)\b/, FILL = /\b(?:top|upper|bottom|lower|left|right|middle|cent(?:er|re)|up|down|corner|side|hand|edge|of|the|my|screen|over|and|to|a|bit|little|there|please|now)\b/g;
+const words = (t, out) => {
+  t = String(t).toLowerCase().replace(/[’]/g, "'").replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^(?:please|can you|could you|will you|i want you to|i need you to|okay|ok|now) /, '').replace(/ (?:for me|please|now|for a (?:bit|while))$/, '');
+  if (/\b(?:remind|reminder|remember|tomorrow|tonight|timer|call|buy)\b/.test(t)) return null;
+  if (/\b(?:morph\w*|morf\w*|more f\w+|turn|change|changed|transform|switch|convert)\b.*\b(?:avatar|abatar|mascots?|muscat|character)\b/.test(t) && !/\bback\b/.test(t)) return { do: 'out' };
+  if (/^(?:step(?:ped)?|stepp|come|came|pop|hop|jump|climb) ?out(?: (?:here|of there|of the notch|to me|side))?$|^outside$|^(?:show|bring|call|wake)(?: me)?(?: out| up)?(?: your| my| the)? ?(?:avatar|mascot|character)(?: out)?$/.test(t)) return { do: 'out' };
+  if (/\b(?:into|to|in) the (?:notch|island)$|^(?:morph|turn|change|switch) back\b/.test(t)) return { do: 'in' };
+  if (out && /^(?:(?:go|get|come|jump|hop|step|climb) (?:back )?(?:in|inside|home)|go back|back in|go back in there|get back in there)$/.test(t)) return { do: 'in' };
+  if (/^(?:come|get|walk|run|move|go)(?: over| back)? (?:here|to me|over here|to my (?:mouse|cursor|pointer)|where i am)$|^over here$/.test(t)) return { do: 'here' };
+  const m = /^(?:go|move|walk|run|head|stand|jump|come|stay|wait)\b(.*)$/.exec(t);
+  if (m && PLACE.test(m[1]) && !m[1].replace(FILL, '').replace(/\b(?:at|in|on|into|over|by|near)\b/g, '').trim()) {
+    const p = m[1], x = /\bleft\b/.test(p) ? 0 : /\bright\b/.test(p) ? 1 : null, y = /\b(?:top|upper|up)\b/.test(p) ? 0 : /\b(?:bottom|lower|down)\b/.test(p) ? 1 : null, mid = /\b(?:middle|cent)/.test(p);
+    return { do: 'go', x: x ?? (mid || (y !== null && /\b(?:top|bottom)$/.test(p)) ? .5 : null), y: y ?? (mid ? .5 : null) };
+  }
+  if (!out) return null;
+  if (/\b(?:in|out of) (?:my|the) way\b|^(?:move|move away|shift|step aside|move over|go away|excuse me)$/.test(t)) return { do: 'aside' };
+  if (/^(?:take a walk|go for a walk|walk around|wander(?: around)?|stroll|take a stroll|roam(?: around)?)$/.test(t)) return { do: 'stroll' };
+  if (/^(?:stay|stay there|stay here|stand still|stop walking|stop moving|wait there|don't move|stop there|freeze)$/.test(t)) return { do: 'stay' };
+  if (/^(?:do a )?(?:spin|twirl)(?: around)?$|^turn around$/.test(t)) return { do: 'spin' }; if (/^(?:dance|do a dance|start dancing|dance with me)$/.test(t)) return { do: 'dance' };
+  if (/^(?:jump|hop)$/.test(t)) return { do: 'jump' }; if (/^(?:wave|wave at me|say (?:hi|hello)(?: to \w+)?)$/.test(t)) return { do: 'wave' };
+  return null;
+};
+module.exports = { words };

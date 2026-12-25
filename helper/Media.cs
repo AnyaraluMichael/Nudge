@@ -49,8 +49,27 @@ static class GuruMedia {
       await Task.Delay(400);
     }
   }
+  // is a game or film filling the screen? Windows' own answer, the one it uses to hold back notifications
+  [System.Runtime.InteropServices.DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+  struct Box { public int L, T, R, B; }
+  struct Mon { public int Size; public Box All, Work; public int Flags; }
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box b);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, int f);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref Mon i);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+  [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  // Windows' answer misses borderless games, so also look at the front window: no title bar, covering its whole monitor, and not the desktop itself
+  static bool Covers() {
+    var h = GetForegroundWindow(); if (h == IntPtr.Zero) return false; var n = new StringBuilder(64); GetClassName(h, n, 64); var c = n.ToString(); if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c.StartsWith("Windows.UI.Core") || c.StartsWith("XamlExplorer") || c == "MultitaskingViewFrame" || c == "ForegroundStaging") return false;
+    Box b; if (!GetWindowRect(h, out b)) return false; var m = new Mon(); m.Size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Mon)); if (!GetMonitorInfo(MonitorFromWindow(h, 2), ref m)) return false;
+    return (GetWindowLong(h, -16) & 0xC00000) != 0xC00000 && b.L <= m.All.L && b.T <= m.All.T && b.R >= m.All.R && b.B >= m.All.B;
+  }
+  static void Screen() { bool was = false; try { SetProcessDPIAware(); } catch { } for (;;) { int s; bool full = false; try { full = (SHQueryUserNotificationState(out s) == 0 && (s == 2 || s == 3 || s == 4)) || Covers(); } catch { } if (full != was) { was = full; Say("{\"full\":" + (full ? "true" : "false") + "}"); } Thread.Sleep(700); } }
   static void Main() {
     Console.OutputEncoding = new UTF8Encoding(false);
+    var w = new Thread(Screen); w.IsBackground = true; w.Start();
     var keys = new Thread(() => { string l; while ((l = Console.In.ReadLine()) != null) Command(l).Wait(4000); Environment.Exit(0); }); keys.IsBackground = true; keys.Start();
     Run().Wait();
   }
