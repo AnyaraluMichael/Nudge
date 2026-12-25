@@ -1,0 +1,17 @@
+name: Freeze check
+on: { push: { branches: [diag] } }
+permissions: { contents: read }
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && node node_modules/electron/install.js
+      - run: powershell -c "irm https://claude.ai/install.ps1 | iex" || true; ls -la ~/.local/bin || true
+      - run: |
+          gh release download -p 'Guru-Setup.exe' -O setup.exe && powershell -c "Start-Process ./setup.exe -ArgumentList '/S' -Wait"; sleep 3
+          taskkill //F //IM Guru.exe || true; G="$(find "$(cygpath "$LOCALAPPDATA")/Programs" -maxdepth 2 -iname 'Guru.exe')"; timeout 240 node test/lag.js "$(cygpath -m "$G")"
