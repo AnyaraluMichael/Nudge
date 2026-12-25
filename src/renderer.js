@@ -1,12 +1,10 @@
-import { Settings01Icon, Cancel01Icon, ArrowUp02Icon, Tick02Icon, Delete02Icon, RepeatIcon, Clock01Icon, Mic01Icon, DragDropVerticalIcon } from '@hugeicons/core-free-icons';
+import { icon } from './icons.js';
 import { parse, parseMany } from './parse.js';
-const ICON = { menu: Settings01Icon, close: Cancel01Icon, add: ArrowUp02Icon, tick: Tick02Icon, del: Delete02Icon, repeat: RepeatIcon, clock: Clock01Icon, mic: Mic01Icon, handle: DragDropVerticalIcon };
-const kebab = (k) => k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
-const icon = (n) => `<svg class="hi" viewBox="0 0 24 24" fill="none" aria-hidden="true">${ICON[n].map(([t, a]) => `<${t} ${Object.entries(a).filter(([k]) => k !== 'key').map(([k, v]) => `${kebab(k)}="${k === 'strokeWidth' ? 1.8 : v}"`).join(' ')}/>`).join('')}</svg>`;
+import { makeDeck } from './deck.js';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 document.querySelectorAll('[data-i]').forEach((e) => { e.innerHTML = icon(e.dataset.i); });
-const island = $('island'), avatar = $('avatar'), input = $('input'), W = 380;
+const island = $('island'), avatar = $('avatar'), input = $('input'), W = 660, NARROW = 380;
 const wideNow = () => S.settings.look === 'mark' || S.settings.look === 'light'; let wide = false;
 let S = { tasks: [], settings: {} }, open = false, editing = null, undoT, gladT, voice = null, heard = null, linking = false;
 
@@ -28,17 +26,11 @@ const mode = () => (voice ? 'voice' : linking ? 'link' : heard ? 'heard' : open 
 
 const byTime = (a, b) => (at(a) || Infinity) - (at(b) || Infinity) || a.touched - b.touched;
 const ordered = () => (S.settings.sort === 'mine' ? [...S.tasks] : [...S.tasks].sort(byTime));
-function drawPill() {
-  const timed = S.tasks.filter(at).sort((a, b) => at(a) - at(b)), loose = S.tasks.filter((t) => !at(t));
-  const t = timed[0] && at(timed[0]) - Date.now() < 36e5 ? timed[0] : loose[0] || timed[0];
-  $('pillText').textContent = t ? t.title : 'Nothing to remember';
-  $('pillTime').textContent = t && at(t) ? soon(at(t)) : '';
-  $('pillMore').textContent = S.tasks.length > 1 ? `+${S.tasks.length - 1}` : '';
-}
+function drawPill() { deck.pill(); }
 let listKey = '', sorting = false;
 function drawPanel() {
   const n = S.tasks.length;
-  $('heading').textContent = n === 0 ? 'All clear' : n === 1 ? '1 thing to remember' : `${n} things to remember`;
+  deck.home(ordered());
   const items = ordered(), mine = S.settings.sort === 'mine';
   if (sorting) return;
   $('sort').classList.toggle('on', n > 1); $('sort').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.sort === 'mine') === mine)));
@@ -65,35 +57,36 @@ function drawAlert() {
   $('aMore').textContent = r.length > 1 ? `${r.length} due` : '';
   $('aTitle').textContent = t.title;
 }
-let last = '';
+let last = '', docked = true;
 function layout(instant) {
-  const m = mode(); let w, h, r, av;
-  if (m === 'pill') { w = Math.ceil($('pill').offsetWidth); h = 44; r = 22; av = wide ? [(W - w) / 2 + 11, 4, 36 / 64] : [(W - w) / 2 + 9, 7, 30 / 64]; }
-  else if (m === 'panel') { w = W; h = Math.ceil($('panel').offsetHeight); r = 30; av = wide ? [18, 11, 46 / 64] : [18, 15, 38 / 64]; }
+  const m = mode(), narrow = (W - NARROW) / 2; let w = NARROW, h, r, av, show = true; const mark = (x, y, s) => (wide ? [x, y, s / 64] : [x + 2, y + 4, (s - 8) / 64]);
+  if (m === 'pill') { w = Math.ceil($('pill').offsetWidth); h = docked ? 38 : 44; r = docked ? 18 : 22; av = wide ? [(W - w) / 2 + 12, h / 2 - 18, 36 / 64] : [(W - w) / 2 + 10, h / 2 - 15, 30 / 64]; show = deck.showsMark(); }
+  else if (m === 'panel') { w = 640; h = Math.ceil($('panel').offsetHeight); r = 30; av = mark((W - w) / 2 + 20, 8, 40); }
   else if (m === 'voice') { w = 320; h = 68; r = 34; av = [(W - w) / 2 + 14, 12, 44 / 64]; }
-  else if (m === 'heard') { w = W; h = Math.ceil($('heard').offsetHeight); r = 32; av = wide ? [18, 13, 46 / 64] : [18, 17, 38 / 64]; }
-  else if (m === 'link') { w = W; h = Math.ceil($('link').offsetHeight); r = 30; av = wide ? [18, 11, 46 / 64] : [18, 15, 38 / 64]; }
-  else { w = W; h = Math.ceil($('alert').offsetHeight); r = 32; av = [20, 20, 1]; }
-  const key = [m, w, h, wide].join(); if (key === last) return;
+  else if (m === 'heard') { h = Math.ceil($('heard').offsetHeight); r = 32; av = mark(narrow + 18, 13, 46); }
+  else if (m === 'link') { h = Math.ceil($('link').offsetHeight); r = 30; av = mark(narrow + 18, 11, 46); }
+  else { h = Math.ceil($('alert').offsetHeight); r = 32; av = [narrow + 20, 20, 1]; }
+  const key = [m, w, h, wide, docked, show].join(); if (key === last) return;
   last = key;
-  if (instant) { island.classList.add('instant'); requestAnimationFrame(() => requestAnimationFrame(() => island.classList.remove('instant'))); }
-  island.dataset.mode = m;
-  const x = (W - w) / 2; island.style.clipPath = `inset(0 ${x}px ${520 - h}px ${x}px round ${r}px)`;
+  if (instant) { $('shadow').classList.add('instant'); requestAnimationFrame(() => requestAnimationFrame(() => $('shadow').classList.remove('instant'))); }
+  island.dataset.mode = $('shadow').dataset.mode = m; $('shadow').classList.toggle('docked', docked); avatar.classList.toggle('away', !show);
+  const x = (W - w) / 2, t = docked ? 0 : r; island.style.clipPath = `inset(0px ${x}px ${520 - h}px ${x}px round ${t}px ${t}px ${r}px ${r}px)`;
+  $('flareL').style.transform = `translateX(${x - 13}px)`; $('flareR').style.transform = `translateX(${W - x - 1}px)`;
   avatar.style.transform = `translate(${av[0]}px,${av[1]}px) scale(${av[2]})`;
   nudge.send('size', { w, h, mode: m, instant });
 }
 function draw(instant) {
   wide = wideNow() && !S.photo; document.body.classList.toggle('wide', wide); avatar.classList.toggle('is-23', wide); avatar.classList.toggle('light', S.settings.look === 'light');
-  drawPill(); drawPanel(); drawHint(); drawAlert(); layout(instant);
+  drawPanel(); drawPill(); drawHint(); drawAlert(); layout(instant);
   avatar.classList.toggle('sleep', !S.tasks.length && mode() === 'pill');
   const s = S.settings, root = document.documentElement.style;
   if (s.color) { root.setProperty('--skin', s.color[0]); root.setProperty('--face', s.color[1]); }
   avatar.classList.toggle('has-photo', !!S.photo); $('photo').hidden = !S.photo; if (S.photo && $('photo').src !== S.photo) $('photo').src = S.photo;
 }
-function setOpen(v, instant) {
-  if (v === open) return; open = v;
+function setOpen(v, instant, tab) {
+  if (v && tab) deck.go(tab, true); if (v === open) return v && draw(instant); open = v; deck.opened(v);
   if (!v) { input.value = ''; editing = null; input.blur(); } draw(instant);
-  if (v) input.focus({ preventScroll: true });
+  if (v && deck.tab() === 'tasks') input.focus({ preventScroll: true });
 }
 function glad() { avatar.classList.remove('ringing'); avatar.classList.add('glad-now'); clearTimeout(gladT); gladT = setTimeout(() => avatar.classList.remove('glad-now'), 1400); }
 function showUndo(text) { $('undo').firstElementChild.textContent = text; $('undo').classList.add('on'); clearTimeout(undoT); undoT = setTimeout(() => { $('undo').classList.remove('on'); layout(); }, 6000); }
@@ -126,7 +119,7 @@ $('list').onclick = (e) => {
 };
 $('undoBtn').onclick = () => { $('undo').classList.remove('on'); nudge.send('undo'); };
 $('sort').onclick = (e) => { const b = e.target.closest('button'); if (b) nudge.send('sort', b.dataset.sort); };
-$('aAll').onclick = () => setOpen(true);
+$('aAll').onclick = () => setOpen(true, false, 'tasks');
 $('menu').onclick = () => nudge.send('menu');
 $('close').onclick = () => setOpen(false);
 $('done').onclick = () => { glad(); nudge.send('done', $('alert').dataset.id); };
@@ -230,7 +223,7 @@ function saveHere(text, note = '') { // no Claude: file it with the built-in rul
   nudge.send('addMany', list); showHeard(list.length === 1 ? 'Got it' : `Got it, ${list.length} reminders`, list.map((p) => line('', p)).join(''), true, false, note); glad(); pop();
 }
 function onText(text) {
-  const v = voice; if (!v) return; if (v.woken) { const called = CALLED.test(text); text = text.replace(CALL, ''); if (!called && !/\b(?:remind|remember|forget|guru|add|buy|call|send)\b/i.test(text) && !QUESTION.test(text) && !DOING.test(text) && !parseMany(text).some((p) => p.due)) text = ''; } // overheard, not meant for me
+  const v = voice; if (!v) return; if (v.woken) { const called = CALLED.test(text); text = text.replace(CALL, ''); if (!called && !/\b(?:remind|remember|forget|guru|add|buy|call|send|timer|music|song|weather|battery)\b/i.test(text) && !QUESTION.test(text) && !DOING.test(text) && !parseMany(text).some((p) => p.due)) text = ''; } // overheard, not meant for me
   if (!/[a-z0-9]{2}/i.test(text)) { if (!v.woken) return fail('Say it again, a little closer to the microphone.'); release(); voice = null; nudge.send('voice', 'idle'); return draw(); }
   v.stage = 'think'; v.text = text; $('vText').textContent = 'Thinking'; $('voice').classList.add('thinking'); nudge.send('think', text);
   setTimeout(() => { if (voice === v) $('vText').textContent = 'Still on it'; }, 9000);
@@ -243,7 +236,8 @@ function onThought(x) {
   const few = (l) => l.slice(0, 6).map((t) => `<li><b>${esc(t)}</b></li>`).join('') + (l.length > 6 ? `<li class="plain">and ${l.length - 6} more</li>` : '');
   showHeard(ask ? (ask.length === 1 ? 'Shall I?' : `Shall I? ${ask.length} steps`) : only ? (c.length === 1 ? 'Got it' : `Got it, ${c.length} reminders`) : did.length && !c.length && !x.undo ? 'On it' : c.length || did.length ? 'Done' : 'Guru',
     c.map((y) => line(only ? '' : N[y.action], y)).join('') + few(did) + (ask ? few(ask) : ''), (c.length > 0 && !ask) || !!x.undo, false, x.reply || (c.length || did.length || ask ? '' : 'Nothing to change there.'), ask);
-  if (c.length || did.length) { glad(); pop(); }
+  if (c.length || did.length || x.timer) { glad(); pop(); }
+  if (x.brief) { clearTimeout(heardT); heardT = setTimeout(closeHeard, x.reply ? 4200 : 2400); }
 }
 /* ---------- connecting Claude ---------- */
 const linkBusy = (on, msg = '') => { $('lGo').disabled = $('lPlan').disabled = on; $('lMsg').textContent = msg; $('lCode').hidden = on || !/isn’t on this laptop/.test(msg); $('lSign').hidden = on || !/not signed in/.test(msg); layout(); };
@@ -256,19 +250,24 @@ $('pillMic').onclick = $('mic').onclick = () => startVoice(); $('vStop').onclick
 $('hUndo').onclick = () => { nudge.send(heard?.update ? 'mic' : heard?.ask ? 'no' : 'undo', heard?.update ? micBad : undefined); heard = null; nudge.send('voice', 'idle'); draw(); };
 $('hMore').onclick = () => { if (heard?.update) { heard.ask = false; $('hMore').lastElementChild.textContent = 'Updating'; return nudge.send('applyUpdate'); } if (heard?.ask) { confirming = true; heard.ask = false; $('hMore').lastElementChild.textContent = 'Doing it'; return nudge.send('yes'); } if (heard?.settings) { nudge.send('micSettings'); heard = null; nudge.send('voice', 'idle'); draw(); } else startVoice(); };
 
+const deck = makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, rep, state: () => S, layout, draw, isOpen: () => open, setOpen, startVoice, busy: () => !!(voice || heard || linking || ringing().length), pop: () => pop() });
+
 /* ---------- drag anywhere that isn't a control ---------- */
 let d = null;
 island.addEventListener('pointerdown', (e) => {
-  if (e.button || e.target.closest('button,input,ul,p,#agenda')) return;
+  if (e.button || e.target.closest('button,input,ul,p,#agenda,.body')) return;
   d = { x: e.screenX, y: e.screenY, on: false, pill: mode() === 'pill' }; island.setPointerCapture(e.pointerId);
 });
 island.addEventListener('pointermove', (e) => { if (d && !d.on && Math.hypot(e.screenX - d.x, e.screenY - d.y) > 5) { d.on = true; island.classList.add('dragging'); nudge.send('drag', true); } });
-const drop = (e) => { if (!d) return; const was = d; d = null; island.classList.remove('dragging'); if (was.on) nudge.send('drag', false); else if (was.pill && e.type === 'pointerup') setOpen(true); };
+const drop = (e) => { if (!d) return; const was = d; d = null; island.classList.remove('dragging'); if (was.on) nudge.send('drag', false); else if (was.pill && e.type === 'pointerup') setOpen(true, false, deck.startTab()); };
 island.addEventListener('pointerup', drop); island.addEventListener('pointercancel', drop); island.addEventListener('lostpointercapture', drop);
-$('pill').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(true, true); } };
+$('pill').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(true, true, 'home'); } };
 
 nudge.on((type, x) => {
-  if (type === 'state') { const w = S.settings.wake; S = x; draw(); if (w !== x.settings.wake) armWake(); }
+  if (deck.on(type, x)) return;
+  if (type === 'dock') { docked = !!x; layout(); }
+  else if (type === 'show') { release(); voice = null; nudge.send('voice', 'idle'); setOpen(true, false, x.show); }
+  else if (type === 'state') { const w = S.settings.wake; S = x; draw(); if (w !== x.settings.wake) armWake(); }
   else if (type === 'thought') onThought(x);
   else if (type === 'link') setLink(true);
   else if (type === 'update') { newer = x.v; offerUpdate(); }
@@ -277,7 +276,7 @@ nudge.on((type, x) => {
   else if (type === 'rearm') { if (!voice) { closeMic(); armWake(); } }
   else if (type === 'ring') { S = x; clearTimeout(heardT); heard = null; if (open && !input.value.trim()) setOpen(false); draw(); ring(); }
   else if (type === 'quiet') avatar.classList.remove('ringing');
-  else if (type === 'open') setOpen(x.v ?? !open, true);
+  else if (type === 'open') setOpen(x.v ?? !open, true, 'tasks');
   else if (type === 'talk') startVoice(x?.woken);
   else if (type === 'level') onLevel(x);
   else if (type === 'text') onText(x.text);

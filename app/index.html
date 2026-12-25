@@ -1,30 +1,39 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Guru</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
 <link rel="stylesheet" href="style.css"></head><body>
-<main id="shadow"><div id="island" data-mode="pill">
-  <div id="pill" class="layer" role="button" tabindex="0" aria-label="Open your reminders"><span id="pillText"></span><span id="pillTime"></span><span id="pillMore"></span><button id="pillMic" class="talk" aria-label="Speak a reminder" data-i="mic"></button></div>
-  <section id="panel" class="layer" aria-label="Reminders">
-    <header class="grab"><h1 id="heading"></h1><button class="icon" id="menu" aria-label="Settings" data-i="menu"></button><button class="icon" id="close" aria-label="Close" data-i="close"></button></header>
-    <form id="form"><input id="input" autocomplete="off" spellcheck="false" maxlength="300" placeholder="Call mum tomorrow at 5pm" aria-label="What should I remind you about?"><button id="add" type="submit" aria-label="Add reminder" data-i="add"></button><button id="mic" class="talk" type="button" aria-label="Speak a reminder" data-i="mic"></button></form>
-    <div id="hint" aria-live="polite"></div>
-    <div id="sort" role="group" aria-label="Order"><button data-sort="time">By time</button><button data-sort="mine">My order</button></div>
-    <ul id="list"></ul>
-    <footer id="undo"><span></span><button id="undoBtn">Undo</button></footer>
+<main id="shadow" data-mode="pill" class="docked"><i id="flareL" class="flare"></i><i id="flareR" class="flare"></i><div id="island" data-mode="pill">
+  <div id="pill" class="layer" role="button" tabindex="0" aria-label="Open Guru"><span id="pLead"></span><span id="pillText"></span><span id="pillTime"></span><span id="pEq" class="eq" aria-hidden="true"></span><span id="pMini"></span><span id="pillMore"></span><button id="pillMic" class="talk" aria-label="Speak a reminder" data-i="mic"></button></div>
+  <section id="panel" class="layer" aria-label="Guru">
+    <header class="grab"><nav id="tabs" role="tablist"><button role="tab" id="t-home" data-tab="home" aria-controls="b-home"><i data-i="home"></i><span>Home</span></button><button role="tab" id="t-tasks" data-tab="tasks" aria-controls="b-tasks"><i data-i="tasks"></i><span>Reminders</span></button><button role="tab" id="t-calendar" data-tab="calendar" aria-controls="b-calendar"><i data-i="calendar"></i><span>Calendar</span></button><button role="tab" id="t-weather" data-tab="weather" aria-controls="b-weather"><i data-i="weather"></i><span>Weather</span></button><button role="tab" id="t-timer" data-tab="timer" aria-controls="b-timer"><i data-i="timer"></i><span>Timer</span></button><button role="tab" id="t-tray" data-tab="tray" aria-controls="b-tray"><i data-i="tray"></i><span>Tray</span></button></nav><button class="icon" id="menu" aria-label="Settings" data-i="menu"></button><button class="icon" id="close" aria-label="Close" data-i="close"></button></header>
+    <div class="body" id="b-home" role="tabpanel"><div id="hTop">
+      <div id="hMusic" class="cell"></div>
+      <div class="cell" id="hTasks"><button class="btn main" id="hSpeak"><i data-i="mic"></i>Add a reminder</button><ul id="hNext"></ul></div>
+      <div class="cell" id="hCal"></div></div>
+      <div id="chips"></div></div>
+    <div class="body" id="b-tasks" role="tabpanel"><form id="form"><input id="input" autocomplete="off" spellcheck="false" maxlength="300" placeholder="Call mum tomorrow at 5pm" aria-label="What should I remind you about?"><button id="add" type="submit" aria-label="Add reminder" data-i="add"></button><button id="mic" class="talk" type="button" aria-label="Speak a reminder" data-i="mic"></button></form>
+      <div id="tools"><div id="hint" aria-live="polite"></div><div id="sort" role="group" aria-label="Order"><button data-sort="time">By time</button><button data-sort="mine">My order</button></div></div>
+      <ul id="list"></ul><footer id="undo"><span></span><button id="undoBtn">Undo</button></footer></div>
+    <div class="body" id="b-calendar" role="tabpanel"></div>
+    <div class="body" id="b-weather" role="tabpanel"></div>
+    <div class="body" id="b-timer" role="tabpanel"></div>
+    <div class="body" id="b-tray" role="tabpanel"></div>
+    <div class="body" id="b-mirror" role="tabpanel"><div id="glass"><video id="cam" autoplay muted playsinline></video><p id="camMsg"></p></div></div>
+    <div class="body" id="b-power" role="tabpanel"></div>
   </section>
-  <section id="alert" class="layer grab" role="alertdialog" aria-labelledby="aTitle">
+  <section id="alert" class="layer narrow grab" role="alertdialog" aria-labelledby="aTitle">
     <div id="aHead"><span id="aWhen"></span><span id="aMore"></span></div>
     <h2 id="aTitle"></h2>
     <div id="aBtns"><button class="btn main" id="done"><i data-i="tick"></i>Done</button><button class="btn" data-snooze="10" aria-label="Snooze 10 minutes" title="Snooze">+10 min</button><button class="btn" data-snooze="60" aria-label="Snooze 1 hour" title="Snooze">+1 hour</button><button class="btn" data-snooze="tomorrow" aria-label="Snooze until 9 tomorrow" title="Snooze until 9:00 AM">Tomorrow</button></div>
     <div id="agenda"><h3>Everything else</h3><ol id="aList"></ol><button id="aAll"></button></div>
   </section>
   <section id="voice" class="layer grab" aria-live="polite"><div><strong id="vText">Listening</strong><div id="bars" aria-hidden="true"></div></div><button class="icon" id="vCancel" aria-label="Cancel" data-i="close"></button><button id="vStop" aria-label="Finish" data-i="tick"></button></section>
-  <section id="link" class="layer grab" aria-label="Connect Claude"><header><h1>Connect Claude</h1><button class="icon" id="lClose" aria-label="Close" data-i="close"></button></header>
+  <section id="link" class="layer narrow grab" aria-label="Connect Claude"><header><h1>Connect Claude</h1><button class="icon" id="lClose" aria-label="Close" data-i="close"></button></header>
     <p>When connected, your words, reminders, app names and the files Guru needs go to Claude. Your audio never does.</p>
     <button class="btn main" id="lPlan">Use my Claude plan</button><p class="sub">Works through Claude Code on this laptop, signed in to your account. No extra cost, but it uses your plan's limits.</p>
     <p id="lMsg" role="status"></p><button class="btn" id="lSign" hidden>Open the sign-in window</button><button class="btn" id="lCode" hidden>How to install Claude Code</button>
     <form id="lForm"><input id="lKey" type="password" autocomplete="off" spellcheck="false" placeholder="Or paste an API key" aria-label="Claude API key"></form>
     <div class="row"><button class="btn" id="lGet">Get a key</button><button class="btn" id="lGo">Connect with key</button></div></section>
-  <section id="heard" class="layer grab" aria-live="polite"><strong id="hHead"></strong><p id="hSay"></p><ul id="hList"></ul><div id="hBtns"><button class="btn" id="hUndo">Undo</button><button class="btn main" id="hMore"><i data-i="mic"></i><span></span></button></div></section>
+  <section id="heard" class="layer narrow grab" aria-live="polite"><strong id="hHead"></strong><p id="hSay"></p><ul id="hList"></ul><div id="hBtns"><button class="btn" id="hUndo">Undo</button><button class="btn main" id="hMore"><i data-i="mic"></i><span></span></button></div></section>
   <div id="avatar" aria-hidden="true"><div id="ring"><img id="photo" alt="" hidden><svg id="mark" viewBox="0 0 206 144"><path class="tab" d="M59 0H147A59 59 0 0 1 206 59V85A59 59 0 0 1 147 144H0V59A59 59 0 0 1 59 0Z"/><path class="num" transform="scale(.25)" d="M136 257C138 195 195 148 264 148C332 148 377 184 377 240C377 296 337 337 278 359H390V429H143V360C225 334 293 292 293 250C293 230 281 219 262 219C236 219 221 237 218 263ZM426 236C430 183 478 147 548 147C617 147 663 179 663 226C663 249 652 266 635 275C665 284 681 308 681 341C681 396 626 434 546 434C464 434 412 398 409 336L492 331C498 355 518 368 548 368C578 368 597 357 597 340C597 322 580 314 540 314H529V257H536C565 256 579 248 579 233C579 219 567 212 546 212C525 212 511 222 508 241Z"/></svg>
     <svg id="bell" viewBox="0 0 64 64"><g id="clap"><circle cx="32" cy="54" r="6"/></g>
       <circle cx="32" cy="8" r="4.5" class="skin"/>

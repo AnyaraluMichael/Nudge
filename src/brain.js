@@ -20,7 +20,7 @@ const SCHEMA = { type: 'object', additionalProperties: false, required: ['reply'
   } } },
   actions: { type: 'array', description: 'Things to do on the laptop', items: { type: 'object', additionalProperties: false, required: ['do', 'path', 'to', 'content'], properties: {
     do: S('', { enum: ['open_app', 'open_file', 'show_in_folder', 'open_url', 'control', 'move', 'copy', 'make_folder', 'write_file', 'recycle'] }),
-    path: S('open_app: the app name from the list. open_url: a full https address. control: mute, volume_up, volume_down, play_pause, next_track, previous_track or lock. Otherwise a full file or folder path'),
+    path: S('open_app: the app name from the list. open_url: a full https address. control: mute, volume_up, volume_down, play_pause, next_track, previous_track, lock, or timer:SECONDS:label to start a countdown. Otherwise a full file or folder path'),
     to: S('move and copy only: the full new path including the file name. Otherwise ""'), content: S('write_file only: the text. Otherwise ""') } } } } };
 const pad = (n) => String(n).padStart(2, '0');
 const local = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
@@ -31,6 +31,8 @@ Reminders
 - "by 12", "at 5" mean the next sensible time: at 7am "by 12" is noon today; hours 1 to 6 with no am or pm are afternoon unless context says otherwise. A date with no time is 09:00. Never set a time in the past. If he gave no time and it isn't implied, leave due empty; don't invent one.
 - Only mark done or delete what he clearly refers to. If two reminders could match, change nothing and ask which one in the reply.
 - If he asks for steps or a plan, add the steps as separate reminders with times that fit before the deadline and around what is already there.
+
+A countdown ("ten minutes for the rice") is a timer action; something to do at a time is a reminder.
 
 Questions
 - Answer any question directly: general knowledge, sums, advice, his list, his files. Search the web when the answer depends on current facts and you have that tool. If you aren't sure, say so.
@@ -136,7 +138,7 @@ async function think(text, tasks, depth, via, laptop) {
   const now = Date.now(), d = new Date(now); if (now - talkAt > 5 * 6e4) talk = [];
   const list = tasks.map((t) => ({ id: t.id, title: t.title, due: t.snooze || t.due ? local(t.snooze || t.due) : null, repeat: t.repeat || undefined, due_now: t.ringing || undefined }));
   const said = { role: 'user', content: text }, inWords = `\n\nAnswer with one JSON object only, no other text, matching this schema:\n${JSON.stringify(SCHEMA)}`;
-  const system = `${RULES}\n\nIt is ${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${local(now).slice(11)} local time.\nCurrent reminders (JSON):\n${JSON.stringify(list)}\n\nInstalled apps and games:\n${laptop.apps.join('; ') || 'unknown'}`;
+  const system = `${RULES}\n\nIt is ${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${local(now).slice(11)} local time.\nCurrent reminders (JSON):\n${JSON.stringify(list)}${laptop.now ? `\n\nRight now:\n${laptop.now}` : ''}\n\nInstalled apps and games:\n${laptop.apps.join('; ') || 'unknown'}`;
   const inFiles = via === 'plan' && laptop.folders.length; let files = '';
   if (inFiles) {
     const all = laptop.files, row = (x) => (x.m ? `${x.p} | ${local(x.m).replace('T', ' ')} | ${Math.max(1, Math.round(x.s / 1024))} KB` : x.p), f = path.join(room(), 'files.txt'); fs.writeFileSync(f, all.map(row).join('\n'));

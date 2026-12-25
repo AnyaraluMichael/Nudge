@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, globalShortcut, dialog, powerMonitor, utilityProcess, safeStorage, shell, session } = require('electron');
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { nextOccurrence, clearCut } = require('./parse'), brain = require('./brain'), hands = require('./hands');
-const WIN_W = 440, WIN_H = 560, TOP = 12, MIN = 6e4;
+const { nextOccurrence, clearCut } = require('./parse'), brain = require('./brain'), hands = require('./hands'), life = require('./life');
+const WIN_W = 760, WIN_H = 580, TOP = 12, MIN = 6e4;
 const KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Control+Alt+R', 'F9'], LIST_KEY = 'Control+Alt+N', pretty = (k) => k.replace('Control', 'Ctrl').replace(/\+/g, ' + ');
 const PHRASES = [{ id: 'hey-michael', say: 'Hey Michael' }, { id: 'michael', say: 'Michael' }, { id: 'hey-guru', say: 'Hey Guru' }], phrase = () => PHRASES.find((p) => p.id === db.settings.phrase) || PHRASES[0];
 const COLORS = { Marigold: ['#ffc145', '#2b1a00'], Coral: ['#ff8a70', '#330c02'], Mint: ['#6fe0b0', '#00281a'], Sky: ['#7cc4ff', '#001f38'], Lilac: ['#c3a6ff', '#1c0a40'] };
@@ -12,7 +12,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 let win, tray, file, photoFile, photo = '', undo = null, menuOpen = false, quitting = false;
 let db = { tasks: [], settings: { mute: false, color: 'Marigold', nag: 120, pos: null, startup: null, sort: 'time', key: KEYS[0], wake: true, look: 'mark', depth: 'sonnet', files: true, extra: [], via: null } };
-let size = { w: 200, h: 44, mode: 'pill' }, cur = null, home = null;
+let size = { w: 200, h: 44, mode: 'pill' }, cur = null, home = null, docked = null;
 
 /* ---------- storage ---------- */
 function load() {
@@ -36,6 +36,7 @@ const hold = (list) => { if (!list?.length) return null; waiting = { list, at: D
 const reach = () => [...hands.standard(), ...db.settings.extra.filter((d) => fs.existsSync(d))];
 function tick() {
   if (talking) return; // never ring over your own voice
+  life.tick();
   const now = Date.now(); let fresh = false, again = false;
   for (const t of db.tasks) {
     if (t.ringing) { if (now - t.lastRing >= 5 * MIN) { t.lastRing = now; again = true; } continue; }
@@ -51,7 +52,7 @@ function finish(id) {
   commit();
 }
 const on = {
-  ready() { place(true); win.showInactive(); top(); tell('state', state()); tick(); if (db.tasks.some((t) => t.ringing)) tell('ring', state()); },
+  ready() { place(true); tell('dock', docked); life.resend(); win.showInactive(); top(); tell('state', state()); tick(); if (db.tasks.some((t) => t.ringing)) tell('ring', state()); },
   size(s) { size = s; place(s.instant); },
   add({ title, due, repeat, text, id }) {
     const old = db.tasks.find((x) => x.id === id), now = Date.now();
@@ -67,12 +68,14 @@ const on = {
   async think(text) {
     const id = ++thought, mine = () => id === thought;
     if (waiting && Date.now() - waiting.at < 9e4) { if (NO.test(text)) { waiting = null; return tell('thought', { reply: 'Okay, I’ve left it alone.', changes: [] }); } if (YES.test(text)) return on.yes(); } waiting = null;
+    const l = life.quick(text);
+    if (l) { brain.cool(); if (l.power) return tell('thought', { reply: 'Save anything you’re working on first.', changes: [], ask: hold([{ do: 'power', path: l.power, label: l.label }]) }); if (l.show) return tell('show', l); return tell('thought', { reply: l.reply || '', changes: [], did: l.did, brief: true, timer: l.timer }); }
     const q = await hands.quick(text).catch(() => null); if (!mine()) return;
     if (q && !q.miss) { const did = q.now ? await hands.perform(q.now, []) : null; return tell('thought', { reply: did?.failed.length ? 'That wouldn’t open.' : q.reply || '', changes: [], did: did?.done, ask: hold(q.ask) }); }
     if (!q && clearCut(text)) { brain.cool(); return tell('thought', { local: true }); } // a plain reminder needs no thinking
     if (!linked()) return tell('thought', q ? { reply: `I couldn’t find ${q.miss} on this laptop.`, changes: [] } : { local: true });
     const folders = db.settings.files ? reach() : [];
-    let out; try { const list = await hands.getApps(); out = await brain.think(text, db.tasks, db.settings.depth, linked(), { apps: list.map((a) => a.name).slice(0, 400), folders, files: linked() === 'plan' ? await hands.index(folders) : [] }); } catch (e) { if (!mine()) return; console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
+    let out; try { const list = await hands.getApps(); out = await brain.think(text, db.tasks, db.settings.depth, linked(), { apps: list.map((a) => a.name).slice(0, 400), now: life.facts(), folders, files: linked() === 'plan' ? await hands.index(folders) : [] }); } catch (e) { if (!mine()) return; console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
     if (!mine()) return; const todo = await hands.plan(out.actions, folders, out.looked), did = todo.now.length ? await hands.perform(todo.now, folders) : { done: [], failed: [] };
     const before = JSON.stringify(db.tasks), now = Date.now(), shown = [];
     for (const c of out.changes) {
@@ -88,6 +91,7 @@ const on = {
   },
   async yes() {
     const w = waiting; waiting = null; if (!w) return tell('thought', { reply: 'That one has expired. Ask me again.', changes: [] });
+    if (w.list[0]?.do === 'power') { tell('thought', { reply: '', changes: [], did: [w.list[0].label] }); return setTimeout(() => life.power(w.list[0].path), 900); }
     const r = await hands.perform(w.list, db.settings.files ? reach() : []); undo = r.back.length ? { back: r.back } : undo;
     tell('thought', { reply: r.failed.length ? `${r.failed.length} of ${w.list.length} didn’t work: ${r.failed.slice(0, 3).join(', ')}.` : '', changes: [], did: r.done, undo: r.back.length > 0 });
   },
@@ -100,6 +104,14 @@ const on = {
   getCode() { shell.openExternal('https://code.claude.com/docs/en/quickstart'); },
   applyUpdate() { if (update.state !== 'ready') return; save(); quitting = true; updater.quitAndInstall(true, true); },
   mic(x) { micProblem = x; },
+  media({ do: what, x }) { life.control(what, x); },
+  timer({ do: what, x }) { life.timerDo(what, x); },
+  battery(b) { life.setBattery(b); }, stats() { life.stats(); },
+  place(name) { life.setPlace(name); },
+  trayAdd(list) { life.trayAdd(Array.isArray(list) ? list : []); }, trayDrop(p) { life.trayDrop(p); }, trayOpen(p) { if ((db.settings.tray || []).includes(p)) shell.showItemInFolder(p); },
+  async trayDrag(p) { if (!(db.settings.tray || []).includes(p) || !fs.existsSync(p)) return life.tray(); let icon; try { icon = await app.getFileIcon(p, { size: 'normal' }); } catch {} if (!icon || icon.isEmpty()) icon = nativeImage.createFromPath(path.join(__dirname, 'tray.png')); win.webContents.startDrag({ file: p, icon }); },
+  power(what) { life.power(what); }, // the island makes you hold the button for these
+
   wakeAudio(x) { if (db.settings.wake && !talking) wakeUp().postMessage(x); },
   voice(v, before) { if (v === 'start') { talking = true; if (linked() === 'plan') { const f = db.settings.files ? reach() : []; brain.warmUp(db.settings.depth, f); hands.index(f); } ears().postMessage({ type: 'start', before }); } else { if (v !== 'stop') { talking = false; if (v === 'cancel') brain.cool(); } child?.postMessage({ type: v }); } },
   audio(samples) { child?.postMessage({ type: 'audio', samples }); },
@@ -153,11 +165,12 @@ function wakeUp() {
 }
 
 /* ---------- where the island sits ---------- */
-const spot = (w) => { const a = (cur ? area(cur) : screen.getPrimaryDisplay().workArea); home = { x: a.x + a.width * w, y: a.y + 6 }; db.settings.pos = home; save(); show(); place(); };
+const spot = (w) => { const a = (cur ? area(cur) : screen.getPrimaryDisplay().workArea); home = { x: a.x + a.width * w, y: a.y }; db.settings.pos = home; save(); show(); place(); };
 const area = (p) => screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea;
 const clamp = (v, a, b) => Math.max(a, Math.min(Math.max(a, b), v));
-const fit = (p) => { const a = area(p); return { x: clamp(p.x, a.x + size.w / 2 + 6, a.x + a.width - size.w / 2 - 6), y: clamp(p.y, a.y + 6, a.y + a.height - size.h - 6) }; };
-function put(p) { cur = p; win.setBounds({ x: Math.round(p.x - WIN_W / 2), y: Math.round(p.y - TOP), width: WIN_W, height: WIN_H }); }
+const fit = (p) => { const a = area(p); const m = 22, y = clamp(p.y, a.y, a.y + a.height - size.h - 8); return { x: clamp(p.x, a.x + size.w / 2 + m, a.x + a.width - size.w / 2 - m), y: y - a.y < 9 ? a.y : y }; };
+const dock = (p) => { const v = p.y - area(p).y < 1; if (v !== docked) { docked = v; tell('dock', v); } };
+function put(p) { cur = p; dock(p); win.setBounds({ x: Math.round(p.x - WIN_W / 2), y: Math.round(p.y - TOP), width: WIN_W, height: WIN_H }); }
 let anim, vel = { x: 0, y: 0 };
 function glide(to) { // critically damped spring; retargets from wherever it is
   clearInterval(anim); let last = performance.now(); const k = 300, c = 2 * Math.sqrt(k);
@@ -169,7 +182,7 @@ function glide(to) { // critically damped spring; retargets from wherever it is
 }
 function place(instant) {
   if (!win || dragging) return;
-  if (!home) { const s = db.settings.pos, a = screen.getPrimaryDisplay().workArea; home = s || { x: a.x + a.width / 2, y: a.y + 6 }; }
+  if (!home) { const s = db.settings.pos, a = screen.getPrimaryDisplay().workArea; home = s || { x: a.x + a.width / 2, y: a.y }; }
   const to = fit(home);
   if (instant || !cur) { clearInterval(anim); vel = { x: 0, y: 0 }; put(to); } else if (Math.hypot(to.x - cur.x, to.y - cur.y) > .5 || vel.x || vel.y) glide(to);
 }
@@ -182,7 +195,7 @@ function dragEnd() {
   if (!dragging) return; clearInterval(dragging); dragging = null; home = { ...cur };
   const a = area(cur), l = cur.x - size.w / 2 - a.x, r = a.x + a.width - cur.x - size.w / 2;
   if (cur.y - a.y < 42) { // magnetic top edge: left corner, centre, right corner
-    if (Math.abs(cur.x - a.x - a.width / 2) < 48) home = { x: a.x + a.width / 2, y: a.y + 6 }; else if (r < 48) home = { x: a.x + a.width, y: a.y + 6 }; else if (l < 48) home = { x: a.x, y: a.y + 6 };
+    home.y = a.y; if (Math.abs(cur.x - a.x - a.width / 2) < 48) home.x = a.x + a.width / 2; else if (r < 60) home.x = a.x + a.width; else if (l < 60) home.x = a.x;
   }
   db.settings.pos = home; save(); place();
 }
@@ -235,6 +248,7 @@ const menu = () => {
     { label: 'Play a sound', type: 'checkbox', checked: !s.mute, click: () => { s.mute = !s.mute; commit(); } },
     { label: 'Start with Windows', type: 'checkbox', checked: !!s.startup, click: () => startup(!s.startup) },
     { type: 'separator' },
+    { label: 'Weather in °F', type: 'checkbox', checked: !!s.fahrenheit, click: () => { s.fahrenheit = !s.fahrenheit; commit(); life.refreshWeather(); } },
     { label: 'Position', submenu: [['Top left', 0], ['Top centre', .5], ['Top right', 1]].map(([label, w]) => ({ label, click: () => spot(w) })) },
     { label: 'Talk shortcut', submenu: KEYS.map((k) => ({ label: pretty(k), type: 'radio', checked: s.key === k, click: () => { s.key = k; keys(); commit(); } })) },
     win.isVisible() ? { label: 'Hide until the next reminder', click: () => { tell('open', { v: false }); win.hide(); } } : { label: 'Show the island', click: show },
@@ -259,6 +273,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_w, p, cb) => cb(p === 'media')); session.defaultSession.setPermissionCheckHandler((_w, p) => p === 'media');
   if (db.settings.startup === null) startup(true);
   win = new BrowserWindow({ width: WIN_W, height: WIN_H, show: false, frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false, thickFrame: false, alwaysOnTop: true, title: 'Guru', ...(process.platform === 'win32' ? { type: 'toolbar' } : {}), webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false } });
+  life.init({ tell, db, save, onTimer(t) { const now = Date.now(); db.tasks.push({ id: crypto.randomUUID(), title: t.label ? `${t.label}: time’s up` : 'Time’s up', text: t.label || 'Timer', due: now, repeat: null, snooze: null, ringing: false, touched: now, timer: true }); } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.on('render-process-gone', () => { if (!quitting) win.reload(); });
   win.loadFile(path.join(__dirname, 'index.html'));
@@ -267,7 +282,8 @@ app.whenReady().then(() => {
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'tray.png'))); trayTip();
   tray.on('click', () => summon(true)); tray.on('right-click', () => tray.popUpContextMenu(menu()));
   for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => setTimeout(() => place(true), 300));
-  powerMonitor.on('resume', () => { place(true); tick(); tell('rearm'); });
+  powerMonitor.on('resume', () => { place(true); tick(); tell('rearm'); life.refreshWeather(); });
+  setTimeout(life.begin, 1200); app.on('will-quit', () => life.stop());
   setTimeout(updates, 15000); setInterval(updates, 4 * 36e5); setTimeout(() => { hands.getApps().catch(() => {}); if (linked() === 'plan' && db.settings.files) hands.index(reach()); ears().postMessage({ type: db.settings.wake ? 'ready' : 'idle' }); }, 4000); setInterval(tick, 1000); setInterval(() => win.isVisible() && !menuOpen && win.setAlwaysOnTop(true, 'screen-saver'), 15000); poll();
 });
 ipcMain.on('nudge', (_e, type, x, more) => { if (Object.hasOwn(on, type)) on[type](x, more); });

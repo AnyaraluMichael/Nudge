@@ -1,5 +1,5 @@
 // What Guru can do on the laptop. Opening things is instant. Anything that changes a file is described first and only runs after a yes.
-const { app, shell } = require('electron'), fs = require('fs'), path = require('path'), { spawn, execFile } = require('child_process');
+const { app, shell } = require('electron'), fs = require('fs'), path = require('path'), { spawn, execFile } = require('child_process'), life = require('./life');
 const WIN = process.platform === 'win32';
 const run = (exe, args, ms = 20000) => new Promise((ok) => execFile(exe, args, { windowsHide: true, timeout: ms, maxBuffer: 2e7, encoding: 'utf8' }, (e, out) => ok(e ? '' : out)));
 const PS = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -80,6 +80,7 @@ async function plan(actions, folders, readFiles) {
     const p = String(a.path || ''), to = String(a.to || '');
     if (a.do === 'open_app') { await getApps(); let m = match(p); if (!m) { await getApps(true); m = match(p); } if (!m) no.push(`I couldn’t find ${p} on this laptop.`); else (m.sure ? now : ask).push({ do: 'open_app', app: m.app, label: `Open ${m.app.name}` }); }
     else if (a.do === 'open_url') { let u; try { u = new URL(p); } catch {} if (!u || !/^https?:$/.test(u.protocol) || u.username) no.push('That web address didn’t look right.'); else (readFiles ? ask : now).push({ do: 'open_url', path: u.href, label: `Open ${u.hostname.replace(/^www\./, '')}${readFiles ? u.pathname + u.search : ''}`.slice(0, 160) }); }
+    else if (a.do === 'control' && /^timer:\d{1,5}(?::|$)/.test(p)) { const [, n, l = ''] = p.split(':'); now.push({ do: 'timer', ms: n * 1000, name: l, label: `Timer, ${life.spell(n * 1000)}${l ? ` for ${l}` : ''}` }); }
     else if (a.do === 'control') { if (CONTROL[p]) now.push({ do: 'control', path: p, label: CONTROL[p][1] }); }
     else if (a.do === 'open_file' || a.do === 'show_in_folder') {
       const root = folders.some((f) => low(real(f)) === low(real(p || '.')));
@@ -103,6 +104,8 @@ async function perform(list, folders) {
     else if (a.do === 'open_url') await shell.openExternal(a.path);
     else if (a.do === 'open_file') { const e = await shell.openPath(a.path); if (e) throw new Error(e); }
     else if (a.do === 'show_in_folder') shell.showItemInFolder(a.path);
+    else if (a.do === 'timer') life.timerDo('start', { ms: a.ms, label: a.name });
+    else if (a.do === 'control' && /^(?:play_pause|next_track|previous_track)$/.test(a.path) && life.control({ play_pause: 'toggle', next_track: 'next', previous_track: 'previous' }[a.path])) {}
     else if (a.do === 'control') { if (a.path === 'lock') spawn('rundll32.exe', ['user32.dll,LockWorkStation'], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); else await ps(`$s=New-Object -ComObject WScript.Shell; 1..${/^volume/.test(a.path) ? 5 : 1} | % { $s.SendKeys([char]${CONTROL[a.path][0]}) }`); }
     else if (a.do === 'move') { const to = free(a.to); fs.mkdirSync(path.dirname(to), { recursive: true }); try { fs.renameSync(a.path, to); } catch (e) { if (e.code !== 'EXDEV') throw e; fs.cpSync(a.path, to, { recursive: true, errorOnExist: true, force: false }); await shell.trashItem(a.path); } back.unshift({ move: [to, a.path] }); }
     else if (a.do === 'copy') { const to = free(a.to); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.cpSync(a.path, to, { recursive: true, errorOnExist: true, force: false }); back.unshift({ trash: to }); }
