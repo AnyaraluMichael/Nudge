@@ -55,7 +55,7 @@ function act(c) {
   if (c.do === 'drop' && !out) return enter({ do: 'greet' }); if (c.do === 'stay' || c.do === 'stroll') api.roam(c.do === 'stroll');
   let x = { ...c };
   if (c.do === 'here') { const p = screen.getCursorScreenPoint(), d = screen.getDisplayNearestPoint(p); if (out && (d.workArea.x !== box.x || d.workArea.y !== box.y)) { place(d); x.fresh = true; } else if (!out) box = sheet(d); x.at = [p.x - box.x, p.y - box.y]; }
-  if (c.do === 'other') { if (!out) return enter({ do: 'greet' }); const l = screen.getAllDisplays(), n = l[(l.findIndex(same) + 1) % l.length]; if (same(n)) return; place(n); return say('do', { do: 'here', fresh: true, at: [box.width / 2, box.height * .6] }); }
+  if (c.do === 'other') { if (!out) return enter({ do: 'greet' }); const l = screen.getAllDisplays(), n = l[c.to] || l[(l.findIndex(same) + 1) % l.length]; if (same(n)) return; place(n); return say('do', { do: 'here', fresh: true, at: [box.width / 2, box.height * .6] }); }
   if (!out) { if (c.do === 'here') { const n = api.notch(), nd = screen.getDisplayNearestPoint({ x: Math.round(n.x), y: Math.round(n.y) }).workArea; x.at = [x.at[0] + box.x - nd.x, x.at[1] + box.y - nd.y]; } return enter(x); } say('do', x);
 }
 let loose = 0;
@@ -70,7 +70,7 @@ module.exports = {
   },
   awake: () => out && ready && !!win && !win.isDestroyed() && win.isVisible() && !win.webContents.isLoading(), ping: () => say('ping'), rebuild,
   refresh() { if (!out) return; if (Date.now() - pollAt > 1500) poll(); if (!api.busy()) front(); },
-  isOut: () => out, act, front, message(type, x) { if (Object.hasOwn(from, type)) from[type](x); },
+  isOut: () => out, where: () => near({ x: box.x + box.width / 2, y: box.y + box.height / 2 }), act, front, message(type, x) { if (Object.hasOwn(from, type)) from[type](x); },
   scene(x) { if (x?.k === 'alert' && box) x.at = x.id === scene?.id ? scene.at : Object.values(rel(screen.getCursorScreenPoint())); scene = x; if (out) say('scene', x); }, ear(x) { ear = x; if (out) say('ear', x); }, sound(x) { if (out) say('sound', x); }, level(x) { if (out) say('level', x); }, resize() { if (out) say('size', size()); },
   hide() { hidden = true; if (win && !win.isDestroyed()) win.hide(); }, show() { hidden = false; if (out) front(); },
   screens() { if (!out || !win || win.isDestroyed()) return; place(screen.getDisplayMatching(box)); say('do', { do: 'fit' }); },

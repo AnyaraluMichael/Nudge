@@ -71,7 +71,15 @@ function index(folders) { // answers at once from the last list and refreshes it
 /* ---------- doing ---------- */
 const RUNS = /\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msix|appx|scr|pif|reg|hta|cpl|jar|lnk|url|scf|inf|py|pyw|application|appref-ms|chm|iso|img|vhd|vhdx|settingcontent-ms|library-ms|website|one)$/i;
 const OPENERS = ['open_app', 'open_file', 'show_in_folder', 'open_url', 'control'], CHANGES = ['move', 'copy', 'make_folder', 'write_file', 'recycle'], TEXT = /\.(txt|md|csv)$/i;
-const CONTROL = { mute: [173, 'Mute or unmute'], volume_down: [174, 'Turn the volume down'], volume_up: [175, 'Turn the volume up'], next_track: [176, 'Next track'], previous_track: [177, 'Previous track'], play_pause: [179, 'Play or pause'], lock: [0, 'Lock the laptop'] };
+const CONTROL = { mute: [173, 'Mute or unmute'], volume_down: [174, 'Turn the volume down'], volume_up: [175, 'Turn the volume up'], next_track: [176, 'Next track'], previous_track: [177, 'Previous track'], play_pause: [179, 'Play or pause'], lock: [0, 'Lock the laptop'],
+  dark_mode: ['theme 0', 'Turn on dark mode'], light_mode: ['theme 1', 'Turn on light mode'], screenshot: ['snip', 'Take a screenshot'], show_desktop: ['MinimizeAll', 'Show the desktop'], restore_windows: ['UndoMinimizeALL', 'Bring the windows back'] };
+const POWER = { sleep: ['sleep', 'Sleep the laptop'], restart: ['restart', 'Restart the laptop'], shut_down: ['off', 'Shut down the laptop'] };
+/* everything Guru can do with himself. The words Claude sends must match one of these exactly. */
+const NUM = '(?:0(?:\\.\\d+)?|1(?:\\.0+)?|\\.\\d+)', SELF = [
+  [/^mascot:(?:drop|out)$/, 'Drop in'], [/^mascot:in$/, 'Go back in'], [/^mascot:here$/, 'Walk to your cursor'], [/^mascot:next_screen$/, 'Go to the next screen'], [/^mascot:screen:\d$/, 'Go to that screen'], [new RegExp(`^mascot:go:${NUM}:${NUM}$`), 'Walk there'], [/^mascot:(?:top|aside|stay|roam|nap|spin|dance|jump|wave)$/, 'Do that'],
+  [/^island:next_screen$/, 'Move the island to the next screen'], [/^island:screen:\d$/, 'Move the island to that screen'], [/^island:(?:left|center|right)$/, 'Move the island'], [new RegExp(`^island:at:${NUM}:${NUM}$`), 'Move the island'], [/^island:hide$/, 'Hide the island'], [/^island:show$/, 'Show the island'],
+  [/^size:(?:tiny|small|normal|big)$/, 'Change the mascot’s size'], [/^sound:on$/, 'Sounds on'], [/^sound:off$/, 'Sounds off'], [/^open:(?:list|calendar|timer|weather|mirror|tray)$/, 'Open that'], [/^hearing_test$/, 'Hearing test'], [/^check_updates$/, 'Check for updates'] ];
+const itself = (p) => SELF.find(([re]) => re.test(p)); let self = () => { throw new Error('not ready'); };
 const base = (p) => path.basename(p) || p;
 /* Splits what Claude asked for into: do now, ask first, refuse. Nothing here trusts the request. */
 async function plan(actions, folders, readFiles) {
@@ -81,6 +89,12 @@ async function plan(actions, folders, readFiles) {
     if (a.do === 'open_app') { await getApps(); let m = match(p); if (!m) { await getApps(true); m = match(p); } if (!m) no.push(`I couldn’t find ${p} on this laptop.`); else (m.sure ? now : ask).push({ do: 'open_app', app: m.app, label: `Open ${m.app.name}` }); }
     else if (a.do === 'open_url') { let u; try { u = new URL(p); } catch {} if (!u || !/^https?:$/.test(u.protocol) || u.username) no.push('That web address didn’t look right.'); else (readFiles ? ask : now).push({ do: 'open_url', path: u.href, label: `Open ${u.hostname.replace(/^www\./, '')}${readFiles ? u.pathname + u.search : ''}`.slice(0, 160) }); }
     else if (a.do === 'control' && /^timer:\d{1,5}(?::|$)/.test(p)) { const [, n, l = ''] = p.split(':'); now.push({ do: 'timer', ms: n * 1000, name: l, label: `Timer, ${life.spell(n * 1000)}${l ? ` for ${l}` : ''}` }); }
+    else if (a.do === 'guru') { const g = itself(p); if (g) now.push({ do: 'guru', path: p, label: g[1] }); }
+    else if (a.do === 'settings') { if (/^[a-z][a-z-]{1,40}$/.test(p)) now.push({ do: 'settings', path: p, label: `Open ${p.replace(/-/g, ' ')} settings` }); }
+    else if (a.do === 'close_app') { const n = p.replace(/\.exe$/i, '').replace(/[^\p{L}\p{N} .+&-]/gu, '').trim().slice(0, 60); if (n.length > 1 && !/^(?:guru|explorer|windows)$/i.test(n)) (readFiles ? ask : now).push({ do: 'close_app', path: n, label: `Close ${n}` }); }
+    else if (a.do === 'control' && /^timer:(?:cancel|pause|resume)$/.test(p)) now.push({ do: 'timer', act: p.slice(6), label: { cancel: 'Timer cancelled', pause: 'Timer paused', resume: 'Timer going again' }[p.slice(6)] });
+    else if (a.do === 'control' && /^brightness:\d{1,3}$/.test(p)) { const n = Math.min(100, +p.slice(11)); now.push({ do: 'control', path: 'brightness', n, label: `Brightness ${n}%` }); }
+    else if (a.do === 'control' && POWER[p]) ask.push({ do: 'power', path: POWER[p][0], label: POWER[p][1] });
     else if (a.do === 'control') { if (CONTROL[p]) now.push({ do: 'control', path: p, label: CONTROL[p][1] }); }
     else if (a.do === 'open_file' || a.do === 'show_in_folder') {
       const root = folders.some((f) => low(real(f)) === low(real(p || '.')));
@@ -96,16 +110,31 @@ async function plan(actions, folders, readFiles) {
   return { now, ask, no: [...new Set(no)] };
 }
 const free = (p) => { if (!fs.existsSync(p)) return p; const e = path.extname(p), b = p.slice(0, p.length - e.length); for (let i = 2; ; i++) if (!fs.existsSync(`${b} (${i})${e}`)) return `${b} (${i})${e}`; }; // never overwrite
+const psOk = async (s) => { if (!/did-it/.test(await ps(`${s}; 'did-it'`))) throw new Error('windows refused'); };
+const oops = (say) => Object.assign(new Error(say), { say });
+async function closeApp(n) { // asks the window to close, the same as its X, so unsaved work still gets its own warning
+  const q = n.replace(/'/g, "''"), out = await ps(`$n='${q}'; $w=Get-Process | ? { $_.MainWindowHandle -ne 0 -and $_.ProcessName -notin 'guru','explorer' -and ($_.ProcessName -like "*$($n -replace ' ','')*" -or $_.Description -like "*$n*" -or ($_.ProcessName -eq 'ApplicationFrameHost' -and $_.MainWindowTitle -like "*$n*")) }; $w | % { [void]$_.CloseMainWindow() }; 'closed ' + @($w).Count`);
+  if (!/closed [1-9]/.test(String(out))) throw oops(`${n} isn’t open.`);
+}
 async function perform(list, folders) {
-  const done = [], failed = [], back = [];
+  const done = [], failed = [], back = [], why = [];
   for (const a of list) try {
     if (CHANGES.includes(a.do) && (!allowed(a.path, folders) || (a.to && !allowed(a.to, folders)))) throw new Error('outside');
     if (a.do === 'open_app') await launch(a.app);
     else if (a.do === 'open_url') await shell.openExternal(a.path);
     else if (a.do === 'open_file') { const e = await shell.openPath(a.path); if (e) throw new Error(e); }
     else if (a.do === 'show_in_folder') shell.showItemInFolder(a.path);
+    else if (a.do === 'guru') await self(a.path);
+    else if (a.do === 'power') setTimeout(() => life.power(a.path), 900);
+    else if (a.do === 'settings') await shell.openExternal('ms-settings:' + a.path);
+    else if (a.do === 'close_app') await closeApp(a.path);
+    else if (a.do === 'timer' && a.act) life.timerDo(a.act);
     else if (a.do === 'timer') life.timerDo('start', { ms: a.ms, label: a.name });
     else if (a.do === 'control' && /^(?:play_pause|next_track|previous_track)$/.test(a.path) && life.control({ play_pause: 'toggle', next_track: 'next', previous_track: 'previous' }[a.path])) {}
+    else if (a.path === 'screenshot') await shell.openExternal('ms-screenclip:');
+    else if (a.path === 'brightness') await psOk(`$ErrorActionPreference='Stop'; Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout=[uint32]1;Brightness=[byte]${a.n | 0}} | Out-Null`);
+    else if (/^(?:dark|light)_mode$/.test(a.path)) await psOk(`$ErrorActionPreference='Stop'; $k='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize'; foreach($n in 'AppsUseLightTheme','SystemUsesLightTheme'){ Set-ItemProperty $k $n ${a.path === 'light_mode' ? 1 : 0} -Type DWord }`);
+    else if (/^(?:show_desktop|restore_windows)$/.test(a.path)) await psOk(`(New-Object -ComObject Shell.Application).${CONTROL[a.path][0]}()`);
     else if (a.do === 'control') { if (a.path === 'lock') spawn('rundll32.exe', ['user32.dll,LockWorkStation'], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); else await ps(`$s=New-Object -ComObject WScript.Shell; 1..${/^volume/.test(a.path) ? 5 : 1} | % { $s.SendKeys([char]${CONTROL[a.path][0]}) }`); }
     else if (a.do === 'move') { const to = free(a.to); fs.mkdirSync(path.dirname(to), { recursive: true }); try { fs.renameSync(a.path, to); } catch (e) { if (e.code !== 'EXDEV') throw e; fs.cpSync(a.path, to, { recursive: true, errorOnExist: true, force: false }); await shell.trashItem(a.path); } back.unshift({ move: [to, a.path] }); }
     else if (a.do === 'copy') { const to = free(a.to); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.cpSync(a.path, to, { recursive: true, errorOnExist: true, force: false }); back.unshift({ trash: to }); }
@@ -113,8 +142,8 @@ async function perform(list, folders) {
     else if (a.do === 'write_file') { const to = free(a.path); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, a.content, { flag: 'wx' }); back.unshift({ trash: to }); }
     else if (a.do === 'recycle') await shell.trashItem(a.path);
     done.push(a.label);
-  } catch (e) { failed.push(a.label); console.error('hands', a.do, e.message); }
-  return { done, failed, back, final: list.some((a) => a.do === 'recycle') };
+  } catch (e) { (e.say ? why : failed).push(e.say || a.label); console.error('hands', a.do, e.message); }
+  return { done, failed, why, back, final: list.some((a) => a.do === 'recycle') };
 }
 async function undo(back) { for (const b of back) try { if (b.move) { if (!fs.existsSync(b.move[1])) fs.renameSync(...b.move); } else if (b.trash) await shell.trashItem(b.trash); else fs.rmdirSync(b.rmdir); } catch {} }
 
@@ -128,4 +157,4 @@ async function quick(text) {
   if (!x) return /^(?:start|play|run)/i.test(t) ? null : { miss: m[1] }; if (/^(?:start|run|play)/i.test(t) && !x.sure) return null;
   return x.sure ? { now: [{ do: 'open_app', app: x.app, label: `Open ${x.app.name}` }] } : { reply: `I couldn’t find ${m[1].replace(/^./, (c) => c.toUpperCase())} exactly. The closest is ${x.app.name}.`, ask: [{ do: 'open_app', app: x.app, label: `Open ${x.app.name}` }] };
 }
-module.exports = { getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };
+module.exports = { onSelf(f) { self = f; }, oops, itself, getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };

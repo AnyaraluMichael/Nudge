@@ -67,9 +67,10 @@ const on = {
   order(ids) { db.tasks.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); commit(); },
   sort(v) { if (v === 'mine' && db.settings.sort !== 'mine') { const at = (t) => t.snooze || t.due || Infinity; if (!db.settings.arranged) { db.tasks.sort((a, b) => at(a) - at(b) || 0); db.settings.arranged = true; } } db.settings.sort = v; commit(); },
   async think(text) {
+    text = String(text).replace(/^\W*(?:(?:hey|hi|okay|ok)\W+)?(?:michael|guru)\s*[,.!:]+\s*(?=\w)/i, ''); // “Michael, …” after the shortcut
     const id = ++thought, mine = () => id === thought;
     if (waiting && Date.now() - waiting.at < 9e4) { if (NO.test(text)) { waiting = null; return tell('thought', { reply: 'Okay, I’ve left it alone.', changes: [] }); } if (YES.test(text)) return on.yes(); } waiting = null;
-    const w = words(text, avatar.isOut()); if (w) { brain.cool(); tell('obeyed'); return avatar.act(w); }
+    const w = words(text, avatar.isOut()); if (w?.guru) { brain.cool(); tell('obeyed'); try { guruDo(w.guru); } catch (e) { cant(e.say); } return; } if (w) { brain.cool(); tell('obeyed'); if (w.do === 'other') try { return guruDo('mascot:next_screen'); } catch (e) { return cant(e.say); } return avatar.act(w.do === 'out' && avatar.isOut() ? { do: 'drop' } : w); }
     const l = life.quick(text);
     if (l) { brain.cool(); if (l.power) return tell('thought', { reply: 'Save anything you’re working on first.', changes: [], ask: hold([{ do: 'power', path: l.power, label: l.label }]) }); if (l.show) return tell('show', l); return tell('thought', { reply: l.reply || '', changes: [], did: l.did, brief: true, timer: l.timer }); }
     const q = await hands.quick(text).catch(() => null); if (!mine()) return;
@@ -77,8 +78,8 @@ const on = {
     if (!q && clearCut(text)) { brain.cool(); return tell('thought', { local: true }); } // a plain reminder needs no thinking
     if (!linked()) return tell('thought', q ? { reply: `I couldn’t find ${q.miss} on this laptop.`, changes: [] } : { local: true });
     const folders = db.settings.files ? reach() : [];
-    let out; try { const list = await hands.getApps(); out = await brain.think(text, db.tasks, db.settings.depth, linked(), { apps: list.map((a) => a.name).slice(0, 400), now: life.facts(), folders, files: linked() === 'plan' ? await hands.index(folders) : [] }); } catch (e) { if (!mine()) return; console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
-    if (!mine()) return; const todo = await hands.plan(out.actions, folders, out.looked), did = todo.now.length ? await hands.perform(todo.now, folders) : { done: [], failed: [] };
+    let out; try { const list = await hands.getApps(); out = await brain.think(text, db.tasks, db.settings.depth, linked(), { apps: list.map((a) => a.name).slice(0, 400), now: [life.facts(), guruFacts()].filter(Boolean).join('\n'), folders, files: linked() === 'plan' ? await hands.index(folders) : [] }); } catch (e) { if (!mine()) return; console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
+    if (!mine()) return; const todo = await hands.plan(out.actions, folders, out.looked), quiet = todo.now.length > 0 && todo.now.every((a) => a.do === 'guru') && !out.changes.length && !todo.ask.length && !todo.no.length && !out.reply; if (quiet) tell('obeyed'); const did = todo.now.length ? await hands.perform(todo.now, folders) : { done: [], failed: [], why: [] }; if (quiet) return did.why.length || did.failed.length ? cant([...did.why, ...did.failed.map((x) => `I couldn’t do this: ${x}.`)].join(' ')) : undefined; // otherwise he can see it happen
     const before = JSON.stringify(db.tasks), now = Date.now(), shown = [];
     for (const c of out.changes) {
       let t = db.tasks.find((x) => x.id === c.id);
@@ -89,13 +90,13 @@ const on = {
       else db.tasks = db.tasks.filter((x) => x !== t);
       shown.push({ action: c.action, title: t.title, due: t.snooze || t.due, repeat: t.repeat });
     }
-    if (shown.length) { undo = before; commit(); } tell('thought', { reply: [out.reply, ...todo.no, ...did.failed.map((x) => `I couldn’t do this: ${x}.`)].filter(Boolean).join(' '), changes: shown, did: did.done, ask: hold(todo.ask) });
+    if (shown.length) { undo = before; commit(); } tell('thought', { reply: [did.why.length || did.failed.length ? '' : out.reply, ...todo.no, ...did.why, ...did.failed.map((x) => `I couldn’t do this: ${x}.`)].filter(Boolean).join(' '), changes: shown, did: did.done, ask: hold(todo.ask) });
   },
   async yes() {
     const w = waiting; waiting = null; if (!w) return tell('thought', { reply: 'That one has expired. Ask me again.', changes: [] });
     if (w.list[0]?.do === 'power') { tell('thought', { reply: '', changes: [], did: [w.list[0].label] }); return setTimeout(() => life.power(w.list[0].path), 900); }
     const r = await hands.perform(w.list, db.settings.files ? reach() : []); undo = r.back.length ? { back: r.back } : undo;
-    tell('thought', { reply: r.failed.length ? `${r.failed.length} of ${w.list.length} didn’t work: ${r.failed.slice(0, 3).join(', ')}.` : '', changes: [], did: r.done, undo: r.back.length > 0 });
+    tell('thought', { reply: [r.failed.length ? `${r.failed.length} of ${w.list.length} didn’t work: ${r.failed.slice(0, 3).join(', ')}.` : '', ...r.why].filter(Boolean).join(' '), changes: [], did: r.done, undo: r.back.length > 0 });
   },
   no() { waiting = null; },
   stopThinking() { thought++; brain.cancel(); talking = false; },
@@ -170,6 +171,25 @@ function wakeUp() {
 /* ---------- where the island sits ---------- */
 const spot = (w) => { const a = (cur ? area(cur) : screen.getPrimaryDisplay().workArea); home = { x: a.x + a.width * w, y: a.y }; db.settings.pos = home; save(); show(); place(); };
 const topCentre = (p) => { const a = p || cur ? area(p || cur) : screen.getPrimaryDisplay().workArea; home = { x: a.x + a.width / 2, y: a.y }; db.settings.pos = home; save(); show(); place(); return home; };
+/* what Claude (or you) can have Guru do with himself; hands.js has already checked the wording */
+const ORDER = { drop: 'drop', out: 'drop', top: 'top', in: 'in', here: 'here', aside: 'aside', stay: 'stay', roam: 'stroll', nap: 'nap', spin: 'spin', dance: 'dance', jump: 'jump', wave: 'wave' };
+function toScreen(n) { // the island, and him with it if he is out
+  const l = screen.getAllDisplays(), at = l.findIndex((d) => d.id === (avatar.isOut() ? avatar.where() : screen.getDisplayNearestPoint({ x: Math.round(cur.x), y: Math.round(cur.y) })).id); if (l.length < 2) throw hands.oops('Only one screen is connected right now.');
+  const i = n == null ? (at + 1) % l.length : n; if (!l[i]) throw hands.oops(`There are only ${l.length} screens connected.`); const a = l[i].workArea; topCentre({ x: a.x + a.width / 2, y: a.y + 40 }); return i;
+}
+function guruDo(p) {
+  const [k, v, x, y] = p.split(':'), s = db.settings;
+  if (k === 'mascot') { if (v === 'next_screen' || v === 'screen') { const i = toScreen(v === 'screen' ? x - 1 : null); return avatar.act(avatar.isOut() ? { do: 'other', to: i } : { do: 'out' }); } return avatar.act(v === 'go' ? { do: 'go', x: +x, y: +y } : { do: ORDER[v] }); }
+  if (k === 'island') {
+    if (v === 'next_screen' || v === 'screen') { const i = toScreen(v === 'screen' ? x - 1 : null); if (avatar.isOut()) avatar.act({ do: 'other', to: i }); return; }
+    if (v === 'hide') { tell('open', { v: false }); win.hide(); return avatar.hide(); } if (v === 'show') return show(); if (v === 'at') { const a = area(cur); home = { x: a.x + a.width * x, y: a.y + a.height * y }; s.pos = home; save(); show(); return place(); }
+    return spot({ left: 0, center: .5, right: 1 }[v]);
+  }
+  if (k === 'size') { s.avatarSize = v; commit(); return avatar.resize(); } if (k === 'sound') { s.mute = v === 'off'; return commit(); } if (k === 'open') return v === 'list' ? summon(true) : tell('show', { show: v });
+  if (k === 'hearing_test') { show(); return tell('test'); } if (k === 'check_updates') { show(); return updates(true); }
+}
+const cant = (why) => setTimeout(() => tell('note', ['Not this time', why || 'That didn’t work.']), 60);
+const guruFacts = () => { const l = screen.getAllDisplays(), s = db.settings, i = (d) => l.findIndex((x) => x.id === d.id) + 1; return `Screens: ${l.map((d, n) => `${n + 1} ${d.label || (d.internal ? 'laptop screen' : 'monitor')}${d.id === screen.getPrimaryDisplay().id ? ' (main)' : ''}`).join(', ')}\nGuru: the mascot is ${avatar.isOut() ? `out, on screen ${i(avatar.where())}` : `inside the island, on screen ${i(screen.getDisplayNearestPoint({ x: Math.round(cur.x), y: Math.round(cur.y) }))}`}; mascot size ${s.avatarSize || 'small'}; sounds ${s.mute ? 'off' : 'on'}; ${s.roam === false ? 'staying put' : 'free to roam'}`; };
 const area = (p) => screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea;
 const clamp = (v, a, b) => Math.max(a, Math.min(Math.max(a, b), v));
 let raw = { w: 200, h: 44, mode: 'pill' }, K = 1; // the same share of every screen, whatever its size or Windows' scaling
@@ -280,7 +300,7 @@ function keys() { // if another app already owns the shortcut, take the next fre
 }
 app.on('second-instance', () => summon(true));
 app.whenReady().then(() => {
-  load(); if (process.env.GURU_STILL) db.settings.roam = false; keys(); if (db.settings.startup) startup(true); // points Windows at the renamed app
+  hands.onSelf(guruDo); load(); if (process.env.GURU_STILL) db.settings.roam = false; keys(); if (db.settings.startup) startup(true); // points Windows at the renamed app
   if (!app.isPackaged && process.env.NUDGE_TEST_API) safeStorage.setUsePlainTextEncryption?.(true);
   session.defaultSession.setPermissionRequestHandler((_w, p, cb) => cb(p === 'media')); session.defaultSession.setPermissionCheckHandler((_w, p) => p === 'media');
   if (db.settings.startup === null) startup(true);
