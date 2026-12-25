@@ -23,7 +23,8 @@ const ago = (t) => { const m = Math.floor((Date.now() - t) / 6e4); return m < 2 
 
 /* ---------- render ---------- */
 const ringing = () => S.tasks.filter((t) => t.ringing);
-const mode = () => (voice ? 'voice' : linking ? 'link' : heard ? 'heard' : open ? 'panel' : ringing().length ? 'alert' : 'pill');
+let typing = false, draft = '', past = [], typed = false;
+const mode = () => (voice ? 'voice' : typing ? 'type' : linking ? 'link' : heard ? 'heard' : open ? 'panel' : ringing().length ? 'alert' : 'pill');
 
 const byTime = (a, b) => (at(a) || Infinity) - (at(b) || Infinity) || a.touched - b.touched;
 const ordered = () => (S.settings.sort === 'mine' ? [...S.tasks] : [...S.tasks].sort(byTime));
@@ -70,7 +71,8 @@ function look() {
 /* ---------- when the avatar is out he does the showing: this passes on what the island would have said ---------- */
 function mirrorOut() {
   if (!out) return; const m = mode(), tx = (id) => $(id).textContent.trim(); let x = null;
-  if (m === 'voice') x = { k: 'voice', woken: !!voice.woken, head: tx('vText'), btns: voice.stage === 'listen' ? [{ id: 'vStop', label: 'Done', main: true }, { id: 'vCancel', label: 'Cancel' }] : [{ id: 'vCancel', label: 'Cancel' }] };
+  if (m === 'voice') x = { k: 'voice', woken: !!voice.woken, head: tx('vText'), btns: voice.stage === 'listen' ? [{ id: 'vStop', label: 'Done', main: true }, { id: 'vType', label: 'Type' }, { id: 'vCancel', label: 'Cancel' }] : [{ id: 'vCancel', label: 'Cancel' }] };
+  else if (m === 'type') x = { k: 'type', draft, past };
   else if (m === 'heard') x = { k: 'heard', head: tx('hHead') === 'Guru' ? '' : tx('hHead'), say: tx('hSay'), items: [...$('hList').children].map((l) => { const b = l.querySelector('b'), s = l.querySelector('span'), i = l.querySelector('i'); return b ? { b: (i ? i.textContent + ': ' : '') + b.textContent, s: s?.textContent || '', plain: !!s?.classList.contains('plain') } : { s: l.textContent, plain: true }; }), btns: [...(heard.ask || heard.settings || heard.update ? [{ id: 'hMore', label: tx('hMore'), main: true }] : []), ...($('hUndo').hidden ? [] : [{ id: 'hUndo', label: tx('hUndo') }])] };
   else if (m === 'alert') x = { k: 'alert', id: $('alert').dataset.id, head: tx('aTitle'), side: tx('aMore'), say: tx('aWhen'), btns: [{ id: 'done', label: 'Done', main: true }, { id: 'snooze', label: '+10 min' }] };
   else if (m === 'pill') x = deck.brief(); else x = { music: false };
@@ -86,7 +88,8 @@ function layout(instant) {
   if ($('shadow').classList.contains('melt')) return; const m = mode(), narrow = (W - NARROW) / 2, away = out && m !== 'panel' && m !== 'link'; let w = NARROW, h, r, av, show = true; const mark = (x, y, s) => (wide || facing ? [x, y, s / 64] : [x + 2, y + 4, (s - 8) / 64]);
   if (m === 'pill') { w = Math.ceil($('pill').offsetWidth); h = docked ? 38 : 44; r = docked ? 18 : 22; av = facing ? [(W - w) / 2 + 8, (h - (docked ? 34 : 38)) / 2, (docked ? 34 : 38) / 64] : wide ? [(W - w) / 2 + 12, h / 2 - 18, 36 / 64] : [(W - w) / 2 + 10, h / 2 - 15, 30 / 64]; show = deck.showsMark(); }
   else if (m === 'panel') { w = 640; h = Math.ceil($('panel').offsetHeight); r = 30; av = mark((W - w) / 2 + 20, 8, 40); }
-  else if (m === 'voice') { w = 320; h = 68; r = 34; av = facing ? [(W - w) / 2 + 10, 5, 58 / 64] : [(W - w) / 2 + 14, 12, 44 / 64]; }
+  else if (m === 'type') { w = 460; h = 62; r = 31; av = facing ? [(W - w) / 2 + 9, 5, 52 / 64] : [(W - w) / 2 + 12, 9, 44 / 64]; }
+  else if (m === 'voice') { w = 356; h = 68; r = 34; av = facing ? [(W - w) / 2 + 10, 5, 58 / 64] : [(W - w) / 2 + 14, 12, 44 / 64]; }
   else if (m === 'heard') { h = Math.ceil($('heard').offsetHeight); r = 32; av = mark(narrow + 18, 13, 46); }
   else if (m === 'link') { h = Math.ceil($('link').offsetHeight); r = 30; av = mark(narrow + 18, 11, 46); }
   else { h = Math.ceil($('alert').offsetHeight); r = 32; av = [narrow + 20, 20, 1]; }
@@ -150,7 +153,7 @@ $('menu').onclick = () => nudge.send('menu');
 $('close').onclick = () => setOpen(false);
 $('done').onclick = () => { glad(); nudge.send('done', $('alert').dataset.id); };
 document.querySelectorAll('[data-snooze]').forEach((b) => { b.onclick = () => nudge.send('snooze', { id: $('alert').dataset.id, by: b.dataset.snooze }); });
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && linking) return setLink(false); if (e.key === 'Escape' && voice) return stopVoice(true); if (e.key === 'Escape' && heard) return closeHeard(); if (e.key === 'Escape' && open) { if (input.value) { input.value = ''; editing = null; drawHint(); } else setOpen(false, true); } });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && typing) return endType(''); if (e.key === 'Escape' && linking) return setLink(false); if (e.key === 'Escape' && voice) return stopVoice(true); if (e.key === 'Escape' && heard) return closeHeard(); if (e.key === 'Escape' && open) { if (input.value) { input.value = ''; editing = null; drawHint(); } else setOpen(false, true); } });
 addEventListener('contextmenu', (e) => { e.preventDefault(); nudge.send('menu'); });
 
 /* ---------- drag rows into your own order ---------- */
@@ -218,9 +221,26 @@ async function hearingTest() {
   const v = voice = { stage: 'test', top: 0 }; $('voice').classList.remove('thinking'); $('vText').textContent = `Say “${S.settings.call || 'Hey Michael'}”`; levels.fill(0); draw(); try { await openMic(); } catch {}
   clearTimeout(testT); testT = setTimeout(() => { if (voice !== v) return; voice = null; const m = micName ? `I’m using “${micName}”.` : ''; v.top < .06 ? showHeard('I heard nothing at all', '', false, true, `${m} Check it isn’t muted, or pick another one: right-click me, then Microphone.`) : showHeard('I hear you, but missed my name', '', false, false, `Sound is coming through. ${m} Come a little closer or turn the music down, or choose Wake phrase, then “Listening, extra sensitive”.`); }, 15000);
 }
+/* ---------- typing: everything your voice can do, without a sound ---------- */
+const tBox = $('tBox');
+function startType() {
+  if (typing) return endType(''); if (voice?.stage === 'think') return; if (voice) stopVoice(true); // someone walked up while you were talking: he stops listening at once
+  clearTimeout(heardT); heard = null; linking = false; if (open) setOpen(false); typing = true; tBox.value = draft; pick = past.length; full(); avatar.classList.remove('ringing', 'glad-now', 'sleep');
+  nudge.send('voice', 'type'); nudge.send('typing', true); draw(); if (!out) tBox.focus({ preventScroll: true });
+}
+function endType(keep = '') { if (!typing) return; typing = false; draft = keep; tBox.blur(); nudge.send('typing', false); nudge.send('voice', 'idle'); draw(); }
+function sendTyped(text) {
+  text = String(text || '').trim(); if (!typing || !text) return; typing = false; draft = ''; tBox.value = ''; tBox.blur(); past = [...past.filter((x) => x !== text), text].slice(-30); nudge.send('typing', false); typed = true;
+  const v = voice = { stage: 'think', woken: false, t0: Date.now(), text }; $('vText').textContent = 'Thinking'; $('voice').classList.add('thinking'); draw(); nudge.send('think', text); setTimeout(() => { if (voice === v) $('vText').textContent = 'Still on it'; mirrorOut(); }, 9000);
+}
+let pick = 0; const full = () => $('type').classList.toggle('blank', !tBox.value.trim());
+$('type').onsubmit = (e) => { e.preventDefault(); sendTyped(tBox.value); }; tBox.oninput = full; $('vType').onclick = () => startType();
+tBox.onkeydown = (e) => { // up and down go through what you typed before
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return; e.preventDefault(); pick = Math.max(0, Math.min(past.length, pick + (e.key === 'ArrowUp' ? -1 : 1))); tBox.value = past[pick] || ''; full(); tBox.setSelectionRange(600, 600);
+};
 async function startVoice(woken) {
   woken = woken === true; if (voice?.stage === 'test') { voice = null; clearTimeout(testT); if (woken) { pop(); showHeard('I heard you', '', false, false, 'That’s all it takes. Say it any time and I’ll jump.'); } else draw(); return; } if (voice) return voice.stage === 'listen' && !woken ? stopVoice() : null;
-  clearTimeout(heardT); heard = null; linking = false; const v = voice = { stage: 'listen', woken, t0: Date.now() };
+  if (typing) { if (woken) return; endType(tBox.value); } typed = false; clearTimeout(heardT); heard = null; linking = false; const v = voice = { stage: 'listen', woken, t0: Date.now() };
   $('vText').textContent = woken ? 'Yes, Michael?' : 'Listening'; if (woken) pop(); $('voice').classList.remove('thinking'); levels.fill(0); bars.forEach((b) => { b.style.transform = ''; });
   avatar.classList.remove('ringing', 'glad-now', 'sleep'); avatar.classList.add('hearing');
   nudge.send('voice', 'start', woken ? recent.slice() : null); draw(); // after the phrase, keep the last second so nothing you said is lost
@@ -241,12 +261,12 @@ function onLevel({ spoken, quiet, need = 2.4 }) { // finishes by itself after a 
 function showHeard(head, items, undoable, settings, say = '', ask = null) {
   $('hSay').textContent = say;
   release(); voice = null; heard = { settings, ask: !!ask, t0: Date.now() };
-  $('hHead').textContent = head; $('hList').innerHTML = items; $('hUndo').hidden = !undoable && !ask; $('hUndo').textContent = ask ? 'No' : 'Undo'; $('hMore').lastElementChild.textContent = ask ? 'Yes, do it' : settings ? 'Open microphone settings' : /^(?:Didn|Can)/.test(head) ? 'Try again' : 'Say more'; $('hMore').firstElementChild.style.display = settings || ask ? 'none' : '';
+  $('hHead').textContent = head; $('hList').innerHTML = items; $('hUndo').hidden = !undoable && !ask; $('hUndo').textContent = ask ? 'No' : 'Undo'; $('hMore').lastElementChild.textContent = ask ? 'Yes, do it' : settings ? 'Open microphone settings' : /^(?:Didn|Can)/.test(head) ? 'Try again' : typed ? 'Type more' : 'Say more'; $('hMore').firstElementChild.style.display = settings || ask || typed ? 'none' : '';
   draw(); clearTimeout(heardT); heardT = setTimeout(closeHeard, ask ? 60000 : Math.max(7000, say.length * 75 + 3000));
 }
 let newer = '';
 function offerUpdate() { // waits for a quiet moment
-  if (!newer || voice || heard || linking || open || ringing().length) return; const v = newer; newer = '';
+  if (!newer || voice || typing || heard || linking || open || ringing().length) return; const v = newer; newer = '';
   showHeard('Update ready', '', false, false, `Guru ${v} has downloaded. Updating takes a few seconds and keeps everything.`, ['x']); heard.update = true; $('hUndo').textContent = 'Later'; $('hMore').lastElementChild.textContent = 'Update now'; layout(); mirrorOut();
 }
 setInterval(offerUpdate, 5000);
@@ -271,7 +291,7 @@ const CHORE = /\b(?:remind|reminder|remember|don['’]?t (?:let me )?forget|note
 function onThought(x) {
   const had = voice?.stage === 'think' ? voice : confirming ? { text: '' } : null; confirming = false; if (!had) return;
   if (x.local) return QUESTION.test(had.text) ? showHeard('That needs Claude', '', false, false, 'I can save reminders, open apps and tell the time on my own. For anything else, right-click me and choose Connect Claude.') : saveHere(had.text);
-  if (x.error) return QUESTION.test(had.text) || DOING.test(had.text) ? showHeard('No answer this time', '', false, false, x.error) : CHORE.test(had.text) || parseMany(had.text).some((p) => p.due) ? saveHere(had.text, x.error + ' I saved this without it.') : showHeard('No answer this time', '', false, false, x.error + ' Nothing was saved. Say it again in a moment.');
+  if (x.error) return QUESTION.test(had.text) || DOING.test(had.text) ? showHeard('No answer this time', '', false, false, x.error) : CHORE.test(had.text) || parseMany(had.text).some((p) => p.due) ? saveHere(had.text, x.error + ' I saved this without it.') : showHeard('No answer this time', '', false, false, x.error + ' Nothing was saved. Try again in a moment.');
   const N = { add: 'Added', update: 'Changed', done: 'Done', delete: 'Removed' }, c = x.changes || [], did = x.did || [], ask = x.ask, only = c.length && !did.length && c.every((y) => y.action === 'add');
   const few = (l) => l.slice(0, 6).map((t) => `<li><b>${esc(t)}</b></li>`).join('') + (l.length > 6 ? `<li class="plain">and ${l.length - 6} more</li>` : '');
   showHeard(ask ? (ask.length === 1 ? 'Shall I?' : `Shall I? ${ask.length} steps`) : only ? (c.length === 1 ? 'Got it' : `Got it, ${c.length} reminders`) : did.length && !c.length && !x.undo ? 'On it' : c.length || did.length ? 'Done' : 'Guru',
@@ -296,19 +316,19 @@ $('tPage').onclick = () => nudge.send('spotifyPage'); $('tCopy').onclick = () =>
 $('tForm').onsubmit = (e) => { e.preventDefault(); const v = $('tId').value.trim(); if (!v) return $('tId').focus(); tuneBusy(true, 'Press Agree on the page that just opened.'); nudge.send('spotify', v); };
 /* ---------- news from a longer job: never cuts you off while you're speaking ---------- */
 let asked = null; // a question the job is still waiting on: if something else takes its place, it comes back
-setInterval(() => { if (asked && !voice && !heard && !open && !linking && !news.length && Date.now() - asked.at > (asked.cut ? 0 : 12e4)) jobNews('ask', asked.x); }, 1200);
+setInterval(() => { if (asked && !voice && !typing && !heard && !open && !linking && !news.length && Date.now() - asked.at > (asked.cut ? 0 : 12e4)) jobNews('ask', asked.x); }, 1200);
 let news = []; const jobNews = (type, x) => { news.push([type, x]); tellNews(); };
 function tellNews() {
-  if (!news.length) return; if (voice || linking || (heard && Date.now() - heard.t0 < 2500) || heard?.ask) return void setTimeout(tellNews, 700); const [type, x] = news.shift(); if (open) setOpen(false);
+  if (!news.length) return; if (voice || typing || linking || (heard && Date.now() - heard.t0 < 2500) || heard?.ask) return void setTimeout(tellNews, 700); const [type, x] = news.shift(); if (open) setOpen(false);
   const rows = (l) => l.slice(0, 6).map((t) => `<li><b>${esc(t)}</b></li>`).join('') + (l.length > 6 ? `<li class="plain">and ${l.length - 6} more</li>` : '');
   if (type === 'ask') { showHeard('Shall I?', rows(x.ask), false, false, x.reply || '', x.ask); heard.job = true; asked = { x, at: Date.now(), cut: true }; } else { showHeard(x.short ? 'Not all of it' : x.did.length || x.changes.length ? 'All done' : 'Guru', rows([...x.did, ...x.changes.map((c) => ({ add: 'Added: ', update: 'Changed: ', done: 'Done: ', delete: 'Removed: ' }[c.action] + c.title))]), x.changes.length > 0, false, x.reply || ''); glad(); chime?.(); }
   if (news.length) setTimeout(tellNews, 3000);
 }
 $('pillMic').onclick = $('mic').onclick = () => startVoice(); $('vStop').onclick = () => stopVoice(); $('vCancel').onclick = () => stopVoice(true);
 $('hUndo').onclick = () => { if (heard?.ask) asked = null; nudge.send(heard?.update ? 'mic' : heard?.ask ? 'no' : 'undo', heard?.update ? micBad : undefined); heard = null; nudge.send('voice', 'idle'); draw(); };
-$('hMore').onclick = () => { if (heard?.update) { heard.ask = false; $('hMore').lastElementChild.textContent = 'Updating'; return nudge.send('applyUpdate'); } if (heard?.ask) { confirming = true; heard.ask = false; $('hMore').lastElementChild.textContent = 'Doing it'; asked = null; return nudge.send('yes'); } if (heard?.settings) { nudge.send('micSettings'); heard = null; nudge.send('voice', 'idle'); draw(); } else startVoice(); };
+$('hMore').onclick = () => { if (heard?.update) { heard.ask = false; $('hMore').lastElementChild.textContent = 'Updating'; return nudge.send('applyUpdate'); } if (heard?.ask) { confirming = true; heard.ask = false; $('hMore').lastElementChild.textContent = 'Doing it'; asked = null; return nudge.send('yes'); } if (heard?.settings) { nudge.send('micSettings'); heard = null; nudge.send('voice', 'idle'); draw(); } else typed ? startType() : startVoice(); };
 
-const deck = makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, rep, state: () => S, layout, draw, isOpen: () => open, setOpen, startVoice, mirrorOut: () => mirrorOut(), busy: () => !!(voice || heard || linking || ringing().length), pop: () => pop() });
+const deck = makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, rep, state: () => S, layout, draw, isOpen: () => open, setOpen, startVoice, mirrorOut: () => mirrorOut(), busy: () => !!(voice || typing || heard || linking || ringing().length), pop: () => pop() });
 
 /* ---------- drag anywhere that isn't a control ---------- */
 let d = null;
@@ -322,14 +342,14 @@ island.addEventListener('pointerup', drop); island.addEventListener('pointercanc
 $('pill').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(true, true, 'home'); } };
 
 nudge.on((type, x) => {
-  if (type === 'ping') return nudge.send('pong', { voice: !!voice, drag: !!d?.on });
+  if (type === 'ping') return nudge.send('pong', { voice: !!(voice || typing), drag: !!d?.on });
   if (type === 'job') { if (!x || x.text !== 'Waiting for your yes') asked = null; if (!x) news = news.filter(([t]) => t !== 'ask'); if (!x && heard?.ask && heard.job) { heard = null; draw(); } deck.job(x); return; }
   if (type === 'ask' || type === 'finished') return jobNews(type, x);
   if (type === 'spotify') return onSpotify(x);
   if (deck.on(type, x)) return;
   if (type === 'avatar') setOut(x.v === 'out', x.quick);
   else if (type === 'obeyed') { release(); voice = null; heard = null; clearTimeout(heardT); nudge.send('voice', 'idle'); draw(); }
-  else if (type === 'press') { if (x === 'snooze') document.querySelector('[data-snooze="10"]').click(); else if (x === 'jobStop') nudge.send('stopJob'); else if (['done', 'hMore', 'hUndo', 'vStop', 'vCancel'].includes(x)) $(x).click(); }
+  else if (type === 'press') { if (x === 'snooze') document.querySelector('[data-snooze="10"]').click(); else if (x === 'jobStop') nudge.send('stopJob'); else if (['done', 'hMore', 'hUndo', 'vStop', 'vType', 'vCancel'].includes(x)) $(x).click(); }
   else if (type === 'thud') thud();
   else if (type === 'scale') { scale = x; $('shadow').style.setProperty('--k', x); }
   else if (type === 'hovered') hovered = x;
@@ -350,7 +370,11 @@ nudge.on((type, x) => {
   else if (type === 'level') onLevel(x);
   else if (type === 'text') onText(x.text);
   else if (type === 'voiceError') { if (voice) fail('The speech engine stopped. Try once more.'); }
-  else if (type === 'blur') { if (open && !input.value.trim()) setOpen(false); }
+  else if (type === 'looking') { if (voice?.stage === 'think') { $('vText').textContent = 'Looking at your screen'; mirrorOut(); } }
+  else if (type === 'type') startType();
+  else if (type === 'typed') { if (x === null) endType(''); else sendTyped(x); }
+  else if (type === 'typeAway') endType(String(x || '')); // you clicked somewhere else: what you had is kept for next time
+  else if (type === 'blur') { if (typing && !out) endType(tBox.value); if (open && !input.value.trim()) setOpen(false); }
   else if (type === 'look') { aim = x; look(); const n = Math.hypot(...x) < 420; $('look').style.transform = n ? `translate(${Math.max(-3, Math.min(3, x[0] / 60))}px,${Math.max(-2, Math.min(3, x[1] / 60))}px)` : ''; }
 });
 setInterval(() => draw(), 10000);

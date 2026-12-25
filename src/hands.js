@@ -79,7 +79,7 @@ const POWER = { sleep: ['sleep', 'Sleep the laptop'], restart: ['restart', 'Rest
 const NUM = '(?:0(?:\\.\\d+)?|1(?:\\.0+)?|\\.\\d+)', SELF = [
   [/^mascot:(?:drop|out)$/, 'Drop in'], [/^mascot:in$/, 'Go back in'], [/^mascot:here$/, 'Walk to your cursor'], [/^mascot:next_screen$/, 'Go to the next screen'], [/^mascot:screen:\d$/, 'Go to that screen'], [new RegExp(`^mascot:go:${NUM}:${NUM}$`), 'Walk there'], [/^mascot:(?:top|aside|stay|roam|nap|spin|dance|jump|wave)$/, 'Do that'],
   [/^island:next_screen$/, 'Move the island to the next screen'], [/^island:screen:\d$/, 'Move the island to that screen'], [/^island:(?:left|center|right)$/, 'Move the island'], [new RegExp(`^island:at:${NUM}:${NUM}$`), 'Move the island'], [/^island:hide$/, 'Hide the island'], [/^island:show$/, 'Show the island'],
-  [/^size:(?:tiny|small|normal|big)$/, 'Change the mascot’s size'], [/^sound:on$/, 'Sounds on'], [/^sound:off$/, 'Sounds off'], [/^open:(?:list|calendar|timer|weather|mirror|tray)$/, 'Open that'], [/^hearing_test$/, 'Hearing test'], [/^check_updates$/, 'Check for updates'] ];
+  [/^size:(?:tiny|small|normal|big)$/, 'Change the mascot’s size'], [/^quiet:(?:on|off)$/, 'Mute or unmute me'], [/^sound:on$/, 'Sounds on'], [/^sound:off$/, 'Sounds off'], [/^open:(?:list|calendar|timer|weather|mirror|tray)$/, 'Open that'], [/^hearing_test$/, 'Hearing test'], [/^check_updates$/, 'Check for updates'] ];
 const MUSIC = (a) => ({ play: `Play ${a.q}`, queue: `Queue ${a.q}`, search: `Search Spotify for ${a.q}` }[a.what]);
 const openSpotify = () => shell.openExternal('spotify:').catch(() => { throw oops('Spotify isn’t on this laptop.'); });
 async function music(a) { // with Spotify connected it really plays; without, its search is one click away

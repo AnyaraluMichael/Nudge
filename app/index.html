@@ -26,9 +26,10 @@
     <div id="aBtns"><button class="btn main" id="done"><i data-i="tick"></i>Done</button><button class="btn" data-snooze="10" aria-label="Snooze 10 minutes" title="Snooze">+10 min</button><button class="btn" data-snooze="60" aria-label="Snooze 1 hour" title="Snooze">+1 hour</button><button class="btn" data-snooze="tomorrow" aria-label="Snooze until 9 tomorrow" title="Snooze until 9:00 AM">Tomorrow</button></div>
     <div id="agenda"><h3>Everything else</h3><ol id="aList"></ol><button id="aAll"></button></div>
   </section>
-  <section id="voice" class="layer grab" aria-live="polite"><div><strong id="vText">Listening</strong><div id="bars" aria-hidden="true"></div></div><button class="icon" id="vCancel" aria-label="Cancel" data-i="close"></button><button id="vStop" aria-label="Finish" data-i="tick"></button></section>
+  <section id="voice" class="layer grab" aria-live="polite"><div><strong id="vText">Listening</strong><div id="bars" aria-hidden="true"></div></div><button class="icon" id="vType" aria-label="Type instead" title="Type instead" data-i="keyboard"></button><button class="icon" id="vCancel" aria-label="Cancel" data-i="close"></button><button id="vStop" aria-label="Finish" data-i="tick"></button></section>
+  <form id="type" class="layer"><input id="tBox" autocomplete="off" spellcheck="false" maxlength="600" placeholder="Type anything" aria-label="Type to Guru"><button id="tSend" type="submit" aria-label="Send" data-i="add"></button></form>
   <section id="link" class="layer narrow grab" aria-label="Connect Claude"><header><h1 id="lHead">Connect Claude</h1><button class="icon" id="lClose" aria-label="Close" data-i="close"></button></header>
-    <p>When connected, your words, reminders, app names and the files Guru needs go to Claude. Your audio never does.</p>
+    <p>When connected, your words, reminders, app names and the files Guru needs go to Claude, and a picture of your screen only when you ask him to look. Your audio never does.</p>
     <button class="btn main" id="lPlan">Use my Claude plan</button><p class="sub">Works through Claude Code on this laptop, signed in to your account. No extra cost, but it uses your plan's limits.</p>
     <p id="lMsg" role="status"></p><button class="btn" id="lSign" hidden>Open the sign-in window</button><button class="btn" id="lCode" hidden>How to install Claude Code</button>
     <form id="lForm"><input id="lKey" type="password" autocomplete="off" spellcheck="false" placeholder="Or paste an API key" aria-label="Claude API key"></form>

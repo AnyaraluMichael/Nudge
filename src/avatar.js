@@ -8,8 +8,10 @@ function make() {
   win = new BrowserWindow({ ...box, show: false, frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, focusable: false, skipTaskbar: true, hasShadow: false, thickFrame: false, alwaysOnTop: true, title: 'Guru avatar', ...(process.platform === 'win32' ? { type: 'toolbar' } : {}), webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false } });
   win.setIgnoreMouseEvents(true); through = true; win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', (e) => e.preventDefault());
   const mine = win; mine.webContents.on('render-process-gone', () => { if (win === mine) rebuild(); });
-  win.on('close', (e) => { if (!api.quitting()) e.preventDefault(); }); win.loadFile(path.join(__dirname, 'buddy.html'));
+  win.on('blur', () => { if (keys) say('typeEnd'); }); win.on('close', (e) => { if (!api.quitting()) e.preventDefault(); }); win.loadFile(path.join(__dirname, 'buddy.html'));
 }
+let keys = false; // his window never takes the keyboard, except while you type to him; afterwards it goes back to the app you were in
+function focus(v) { if (!win || win.isDestroyed()) return; if (v) { if (full || hidden) return api.tell('typeAway', ''); win.setFocusable(true); win.setSkipTaskbar(true); front(); win.focus(); win.webContents.focus(); keys = true; say('focus'); } else if (keys) { keys = false; win.blur(); win.setFocusable(false); win.setSkipTaskbar(true); front(); } }
 let spot = null, falls = [], overT = 0;
 function rebuild() { // his window stopped or crashed: a new one, standing where he stood. If it keeps happening he goes back in rather than leaving you without an island
   const w = win, n = Date.now(); win = null; hits = []; holding = false; falls = falls.filter((t) => n - t < 3e5); falls.push(n);
@@ -62,6 +64,7 @@ let loose = 0;
 const from = { // messages from his window
   ready() { ready = true; try { os.setPriority(win.webContents.getOSProcessId(), os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch {} const q = queue; queue = []; q.forEach(([t, x]) => say(t, x)); }, hits(l) { hits = Array.isArray(l) ? l : []; }, hold(v) { holding = !!v; }, talk() { api.talk(); }, menu() { api.menu(); }, press(id) { id === 'micSettings' ? api.micSettings() : api.tell('press', id); }, hover(v) { api.tell('hovered', !!v); },
   pong(x) { api.pong(); if (!win || !x) return; spot = x; if (holding && !x.held) { if (++loose > 1) { loose = 0; holding = false; } } else loose = 0; },
+  typed(t) { api.tell('typed', t === null ? null : String(t).slice(0, 600)); }, typeAway(t) { api.tell('typeAway', String(t || '').slice(0, 600)); },
   landed() { api.tell('thud'); }, back() { act({ do: 'in' }); },
   home() { out = false; full = false; hits = []; holding = false; clearTimeout(pollT); api.tell('avatar', { v: 'in' }); setTimeout(() => { if (!out && win && !win.isDestroyed()) win.hide(); }, 60); },
 };
@@ -70,7 +73,7 @@ module.exports = {
   },
   awake: () => out && ready && !!win && !win.isDestroyed() && win.isVisible() && !win.webContents.isLoading(), ping: () => say('ping'), rebuild,
   refresh() { if (!out) return; if (Date.now() - pollAt > 1500) poll(); if (!api.busy()) front(); },
-  isOut: () => out, where: () => near({ x: box.x + box.width / 2, y: box.y + box.height / 2 }), act, front, message(type, x) { if (Object.hasOwn(from, type)) from[type](x); },
+  isOut: () => out, focus, where: () => near({ x: box.x + box.width / 2, y: box.y + box.height / 2 }), act, front, message(type, x) { if (Object.hasOwn(from, type)) from[type](x); },
   scene(x) { if (x?.k === 'alert' && box) x.at = x.id === scene?.id ? scene.at : Object.values(rel(screen.getCursorScreenPoint())); scene = x; if (out) say('scene', x); }, ear(x) { ear = x; if (out) say('ear', x); }, sound(x) { if (out) say('sound', x); }, level(x) { if (out) say('level', x); }, resize() { if (out) say('size', size()); },
   hide() { hidden = true; if (win && !win.isDestroyed()) win.hide(); }, show() { hidden = false; if (out) front(); },
   screens() { if (!out || !win || win.isDestroyed()) return; place(screen.getDisplayMatching(box)); say('do', { do: 'fit' }); },

@@ -1,4 +1,5 @@
 // The avatar on your screen. He lives on a grid of chunky pixels: every pose is drawn, never tilted or stretched.
+import { icon } from './icons.js';
 import { image, walk, FX } from './sprite.js';
 const $ = (id) => document.getElementById(id), me = $('me'), shade = $('shade'), dustC = $('dust'), box = $('say'), calm = matchMedia('(prefers-reduced-motion: reduce)');
 const clamp = (v, a, b) => Math.max(a, Math.min(Math.max(a, b), v));
@@ -82,18 +83,24 @@ function next() { clearTimeout(loopT); if (busy()) { if (!raf) raf = requestAnim
 const wake = () => { if (b.on && !raf) { clearTimeout(loopT); lastT = Math.max(lastT, performance.now() - 20); raf = requestAnimationFrame(loop); } };
 
 /* ---------- his bubble: whatever the island would have shown ---------- */
-let bx = 0, by = 0, shown = ''; $('bars').hidden = false;
+let bx = 0, by = 0, shown = '', typeOn = false; $('bars').hidden = false;
 function seat() { // beside his head, on whichever side has room
   if (!box.classList.contains('on')) return; const uw = box.offsetWidth, uh = box.offsetHeight, w = uw * K, h = uh * K, timer = box.classList.contains('timer'), up = b.wave > 0 || scene?.k === 'alert' || own ? 15 : 12, flip = b.x + up * Z + w > W - 8; bx = snap(clamp(flip ? b.x - 12 * Z - w : b.x + up * Z, 8, W - w - 8)); by = snap(clamp(b.y - b.z - (timer ? 32 : 30) * Z - h + 10 * Z * .4, 8, H - h - 8)); box.classList.toggle('flip', flip); box.style.translate = `${flip ? bx + w - uw : bx}px ${by + h - uh}px`; // it grows from the corner beside him
 }
 function bubble() {
-  const s = b.leaving || b.mode === 'held' ? null : scene?.k ? scene : own, key = s ? JSON.stringify(s) : ''; if (key === shown) return; const was = shown; shown = key; box.classList.toggle('on', !!s); if (!s) return;
+  const s = b.leaving || b.mode === 'held' ? null : scene?.k ? scene : own, key = s ? JSON.stringify(s) : ''; if (key === shown) return; const was = shown; shown = key; box.classList.toggle('on', !!s); if (!s) { if (scene?.k !== 'type') typeBox(null); return; } typeBox(s, typeOn); typeOn = s.k === 'type';
   box.classList.toggle('timer', s.k === 'timer'); $('head').textContent = s.head || ''; $('side').textContent = s.side || ''; $('text').textContent = s.say || '';
   $('items').replaceChildren(...(s.items || []).map((i) => { const li = document.createElement('li'); if (i.b) { const e = document.createElement('b'); e.textContent = i.b; li.append(e); } if (i.s) { const e = document.createElement('span'); e.textContent = i.s; if (i.plain) e.className = 'plain'; li.append(e); } return li; }));
   if (s.k === 'voice') { if (!$('bars').children.length) $('bars').innerHTML = '<i></i>'.repeat(14); } else $('bars').replaceChildren();
   $('btns').replaceChildren(...(s.btns || []).map((q) => { const e = document.createElement('button'); e.textContent = q.label; if (q.main) e.className = 'main'; e.onclick = () => { if (q.id === 'done') { hop(760, 8); wake(); } nudge.send('av', 'press', q.id); }; return e; }));
   seat(); if (!was) lastHit = '';
 }
+/* ---------- typing to him, in his bubble ---------- */
+const ask = $('ask'), field = $('box'); let words = '', past = [], pick = 0; const full = () => ask.classList.toggle('blank', !field.value.trim());
+$('up').outerHTML = icon('add');
+ask.onsubmit = (e) => { e.preventDefault(); const v = field.value.trim(); if (v) { words = ''; nudge.send('av', 'typed', v); } }; field.oninput = () => { words = field.value; full(); };
+field.onkeydown = (e) => { if (e.key === 'Escape') { words = ''; nudge.send('av', 'typed', null); } if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return; e.preventDefault(); pick = clamp(pick + (e.key === 'ArrowUp' ? -1 : 1), 0, past.length); field.value = words = past[pick] || ''; full(); field.setSelectionRange(600, 600); };
+function typeBox(s, was) { const on = s?.k === 'type'; ask.hidden = !on; box.classList.toggle('type', on); if (!on) return; if (!was) { words = s.draft || ''; past = s.past || []; pick = past.length; } field.value = words; full(); field.focus({ preventScroll: true }); }
 function tellYou(head, ms = 3200) { clearTimeout(ownT); own = { head }; bubble(); ownT = setTimeout(() => { own = null; bubble(); }, ms); }
 box.onmouseenter = () => nudge.send('av', 'hover', true); box.onmouseleave = () => nudge.send('av', 'hover', false);
 
@@ -108,6 +115,7 @@ function command(c) {
   else if (a === 'spin') { b.spin = calm.matches ? 0 : 16; b.spinT = 0; } else if (a === 'jump') hop(900, 0); else if (a === 'dance') b.dance = .03 * 120; else if (a === 'wave') { face(0); b.wave = 2.4; } else if (a === 'fit') measure(); wake();
 }
 nudge.on((type, x) => {
+  if (type === 'typeEnd') { if (scene?.k === 'type') nudge.send('av', 'typeAway', words); return; } if (type === 'focus') { field.focus({ preventScroll: true }); return; }
   if (type === 'ping') { nudge.send('av', 'pong', { x: b.to && b.mode === 'walk' ? b.to[0] : b.x, y: b.to && b.mode === 'walk' ? b.to[1] : b.y, held: !!press, leaving: !!b.leaving }); if (b.on) { lastHit = ''; wake(); } return; }
   if (type === 'stand') { bubbleSize(x.k); sizing = x.size; notch = x.from; Object.assign(b, { on: true, x: x.at[0], y: x.at[1], z: 0, d: 0, want: 0, mode: 'idle', strollT: 10 }); measure(); for (const c of [me, shade, dustC, $('ear')]) c.style.visibility = 'visible'; lastT = performance.now(); last = lastPos = lastHit = ''; draw(); bubble(); wake(); return; }
   if (type === 'enter') { bubbleSize(x.k); sizing = x.size; notch = x.from; measure(); Object.assign(b, { on: true, x: clamp(notch.x, 14 * Z, W - 14 * Z), d: 0, want: 0, leaving: 0, stroll: false, dance: 0, wave: 0, crouch: 0, hero: 0, heroic: true, dust: [], after: null, nap: null, yawn: 0, strollT: 12 }); used(); b.y = clamp(Math.max(H * .7, notch.y + 70 * Z), 40 * Z, H - 4 * Z); b.z = b.y - notch.y - 14 * Z; for (const c of [me, shade, dustC, $('ear')]) c.style.visibility = 'visible'; lastT = performance.now(); last = lastPos = lastHit = ''; hop(0, 16, () => { face(0); if (x.then) command(x.then); }); draw(); bubble(); wake(); }

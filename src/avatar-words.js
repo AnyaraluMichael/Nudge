@@ -5,12 +5,14 @@ const words = (t, out) => {
   if (/\b(?:tomorrow|tonight|later|when|at \d|in \w+ (?:minutes?|hours?))\b/.test(t)) return null;
   const HIM = '(?:(?:my|the|your|this|that) )?(?:mascot|muscat|avatar|character|little man)', SCREEN = '(?:screen|monitor|display|skin)';
   if (/^(?:get|come|jump|drop|climb|hop|step|fall|leap|go|walk|slide)(?: on)? ?(?:down|off|out|outside)(?: (?:from|of|off))*(?: (?:the|my|your|that|this))?(?: (?:dynamic )?(?:island|highland|notch|pill|bar)| there| up there| here)(?: (?:to|onto|on) (?:the|my) screen)?$/.test(t) && !(/(?:there|here)$/.test(t) && (out || !/\bdown\b/.test(t))) || (!out && /^(?:get|come|jump|climb|hop) down$/.test(t))) return { do: 'drop' }; // off the island
-  if (/\b(?:dynamic (?:island|highland)|island|notch|pill)\b/.test(t) && !/\b(?:and|then|remind|timer|bigger|smaller)\b/.test(t) && /^(?:move|take|put|send|bring|shift|slide|get|switch|throw)\b/.test(t)) { // the island itself
+  if (/\b(?:dynamic (?:island|highland)|island|notch|pill)\b/.test(t) && !/\b(?:and|then|remind|timer|bigger|smaller)\b/.test(t) && /^(?:move|take|put|send|bring|shift|slide|get|switch|throw)\b/.test(t) && !/\b(?:mascot|avatar|character|him)\b/.test(t)) { // the island itself
     if (new RegExp(`\\b(?:next|other|second|another) (?:\\w+ )?${SCREEN}\\b`).test(t)) return { guru: 'island:next_screen' };
     if (!/\b(?:bottom|lower|down|screen \w+|monitor \w+)\b/.test(t)) { if (/\bleft\b/.test(t)) return { guru: 'island:left' }; if (/\bright\b/.test(t)) return { guru: 'island:right' }; if (/\b(?:cent(?:er|re)|middle)\b/.test(t)) return { guru: 'island:center' }; }
     return null;
   }
   if (new RegExp(`^(?:drop (?:down )?${HIM}(?: down)?|(?:make |let |have |tell )?${HIM} (?:to )?drop(?: down| in)?|drop (?:down|in))$`).test(t)) return { do: 'drop' };
+  t = t.replace(new RegExp(`^${HIM} (?:should |must |please |to )?(?=(?:go|come|move|get|return|walk|head|back|spin|dance|jump|wave|stay|nap)\\b)`), '').replace(/^(send|move|take|put|bring|get|walk) him\b/, '$1 the mascot');
+  if (new RegExp(`^(?:(?:send|move|take|put|bring|get) ${HIM}|go|come|get|move) back up(?: (?:to|at) (?:the )?(?:top|screen))?$`).test(t)) return { do: 'top' }; if (out && new RegExp(`^(?:(?:send|move|take|put|bring|get) ${HIM}|go|come|get|move)(?: back)?(?: up)? (?:in|into|to|inside)(?: to)? (?:the |your |my )?(?:dynamic )?(?:island|notch)$`).test(t)) return { do: 'in' };
   t = t.replace(new RegExp(`^(?:make|tell|have|get|let|ask) ${HIM} (?:to )?(?=\\w)`), '').replace(new RegExp(`^(?:move|send|take|put|walk|bring|get) ${HIM} (?=(?:back )?(?:to|over|here|in|into|up|down|left|right)\\b)`), 'move ');
   if (/\b(?:remind|reminder|remember|tomorrow|tonight|timer|call|buy)\b/.test(t)) return null;
   if (/\b(?:morph\w*|morf\w*|more f\w+|turn|change|changed|transform|switch|convert)\b.*\b(?:avatar|abatar|mascots?|muscat|character)\b/.test(t) && !/\bback\b/.test(t)) return { do: 'out' };
