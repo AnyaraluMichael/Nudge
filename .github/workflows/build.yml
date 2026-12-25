@@ -47,7 +47,10 @@ jobs:
       - name: Play something and control it from the island
         run: node test/media.js "$GURU"
       - name: Let the avatar out
+        env: { GURU_STILL: 1 }
         run: node test/avatar.js "$GURU" && node test/screens.js "$GURU" && node test/grab.js "$GURU" && node test/still.js "$GURU" && node test/ear.js "$GURU" && node test/called.js "$GURU" && node test/pulse.js "$GURU"
+      - name: Let him live his own life
+        run: node test/alive.js "$GURU"
       - name: Update itself over the air
         run: |
           mkdir -p keep && mv dist/Guru-Setup.exe dist/Guru-Setup.exe.blockmap dist/latest.yml keep/

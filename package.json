@@ -1,6 +1,6 @@
 {
  "name": "nudge",
- "version": "2.1.6",
+ "version": "2.2.0",
  "description": "A reminder that sits on top of your screen until you deal with it",
  "main": "app/main.js",
  "scripts": {

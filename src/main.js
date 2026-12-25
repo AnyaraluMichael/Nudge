@@ -169,6 +169,7 @@ function wakeUp() {
 
 /* ---------- where the island sits ---------- */
 const spot = (w) => { const a = (cur ? area(cur) : screen.getPrimaryDisplay().workArea); home = { x: a.x + a.width * w, y: a.y }; db.settings.pos = home; save(); show(); place(); };
+const topCentre = (p) => { const a = p || cur ? area(p || cur) : screen.getPrimaryDisplay().workArea; home = { x: a.x + a.width / 2, y: a.y }; db.settings.pos = home; save(); show(); place(); return home; };
 const area = (p) => screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea;
 const clamp = (v, a, b) => Math.max(a, Math.min(Math.max(a, b), v));
 let raw = { w: 200, h: 44, mode: 'pill' }, K = 1; // the same share of every screen, whatever its size or Windows' scaling
@@ -253,6 +254,7 @@ const menu = () => {
     { type: 'separator' },
     { label: 'Avatar', submenu: [...[['23, dark', 'mark'], ['23, light', 'light']].map(([label, look]) => ({ label, type: 'radio', checked: !photo && s.look === look, click: () => { s.look = look; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), ...Object.keys(COLORS).map((c) => ({ label: `Bell, ${c.toLowerCase()}`, type: 'radio', checked: !photo && s.look === 'bell' && s.color === c, click: () => { s.look = 'bell'; s.color = c; photo = ''; fs.rmSync(photoFile, { force: true }); commit(); } })), { type: 'separator' }, { label: 'Use my own picture…', type: photo ? 'checkbox' : 'normal', checked: !!photo, click: pickPhoto }] },
     { label: 'Microphone', submenu: [{ label: 'Hearing test…', click: () => { show(); tell('test'); } }, { type: 'separator' }, ...[['', 'Whatever Windows uses'], ...mics.map((m) => [m, m])].map(([v, label]) => ({ label: label.replace(/&/g, '&&'), type: 'radio', checked: (s.micName || '') === v, click: () => { s.micName = v; commit(); tell('rearm'); } })), { type: 'separator' }, { label: 'Windows microphone settings…', click: () => on.micSettings() }] },
+    { label: 'Mascot moves around by himself', type: 'checkbox', checked: s.roam !== false, click: () => { s.roam = s.roam === false; commit(); avatar.act({ do: 'free', v: s.roam }); } },
     { label: 'Size on my screen', submenu: [['Tiny', 'tiny'], ['Small', 'small'], ['Normal', 'normal'], ['Big', 'big']].map(([label, v]) => ({ label, type: 'radio', checked: (s.avatarSize || 'small') === v, click: () => { s.avatarSize = v; commit(); avatar.resize(); } })) },
     { label: 'Tasks with no time', submenu: [radio('Remind me every hour', 60), radio('Remind me every 2 hours', 120), radio('Remind me every 4 hours', 240), radio('Just stay on the island', 0)] },
     { label: 'Play a sound', type: 'checkbox', checked: !s.mute, click: () => { s.mute = !s.mute; commit(); } },
@@ -278,12 +280,12 @@ function keys() { // if another app already owns the shortcut, take the next fre
 }
 app.on('second-instance', () => summon(true));
 app.whenReady().then(() => {
-  load(); keys(); if (db.settings.startup) startup(true); // points Windows at the renamed app
+  load(); if (process.env.GURU_STILL) db.settings.roam = false; keys(); if (db.settings.startup) startup(true); // points Windows at the renamed app
   if (!app.isPackaged && process.env.NUDGE_TEST_API) safeStorage.setUsePlainTextEncryption?.(true);
   session.defaultSession.setPermissionRequestHandler((_w, p, cb) => cb(p === 'media')); session.defaultSession.setPermissionCheckHandler((_w, p) => p === 'media');
   if (db.settings.startup === null) startup(true);
   win = new BrowserWindow({ width: WIN_W, height: WIN_H, show: false, frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false, thickFrame: false, alwaysOnTop: true, title: 'Guru', ...(process.platform === 'win32' ? { type: 'toolbar' } : {}), webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false } });
-  avatar.init({ tell, share, notch: () => cur || home, settings: () => db.settings, micSettings: () => on.micSettings(), talk: () => { show(); tell('talk'); }, menu: () => on.menu(), busy: () => menuOpen, pong: () => heart?.heard('avatar'), quitting: () => quitting });
+  avatar.init({ tell, share, notch: () => cur || home, settings: () => db.settings, micSettings: () => on.micSettings(), talk: () => { show(); tell('talk'); }, menu: () => on.menu(), busy: () => menuOpen, topCentre, roam: (v) => { db.settings.roam = v; commit(); }, pong: () => heart?.heard('avatar'), quitting: () => quitting });
   life.init({ tell, db, save, onFull: (v) => avatar.full(v), onTimer(t) { const now = Date.now(); db.tasks.push({ id: crypto.randomUUID(), title: t.label ? `${t.label}: time’s up` : 'Time’s up', text: t.label || 'Timer', due: now, repeat: null, snooze: null, ringing: false, touched: now, timer: true }); } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.on('render-process-gone', () => { if (!quitting) win.reload(); });

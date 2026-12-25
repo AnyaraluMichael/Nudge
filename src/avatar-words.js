@@ -5,6 +5,8 @@ const words = (t, out) => {
   if (/\b(?:remind|reminder|remember|tomorrow|tonight|timer|call|buy)\b/.test(t)) return null;
   if (/\b(?:morph\w*|morf\w*|more f\w+|turn|change|changed|transform|switch|convert)\b.*\b(?:avatar|abatar|mascots?|muscat|character)\b/.test(t) && !/\bback\b/.test(t)) return { do: 'out' };
   if (/^(?:step(?:ped)?|stepp|come|came|pop|hop|jump|climb) ?out(?: (?:here|of there|of the notch|to me|side))?$|^outside$|^(?:show|bring|call|wake)(?: me)?(?: out| up)?(?: your| my| the)? ?(?:avatar|mascot|character)(?: out)?$/.test(t)) return { do: 'out' };
+  if (/^(?:the |do )?(?:domain|do ?main|the ?main|main|domaine?|remain|romain|domin\w*) (?:exp[aeio]n[a-z]*|extension)$/.test(t)) return { do: 'drop' };
+  if (/^(?:(?:michael|guru) )?(?:(?:go |come |get )?back (?:in|and|to) (?:the )?black|(?:(?:return|go|move|get|come|head|walk|run)(?: back)?|back) (?:to|at) (?:the )?(?:very )?top(?: (?:cent(?:er|re)|middle))?(?: (?:of|off|on) (?:the |my )?(?:screen|page|monitor))?)$/.test(t)) return { do: 'top' };
   if (/\b(?:into|to|in) the (?:notch|island)$|^(?:morph|turn|change|switch) back\b/.test(t)) return { do: 'in' };
   if (out && /^(?:(?:go|get|come|jump|hop|step|climb) (?:back )?(?:in|inside|home)|go back|back in|go back in there|get back in there)$/.test(t)) return { do: 'in' };
   if (/^(?:come|get|walk|run|move|go)(?: over| back)? (?:here|to me|over here|to my (?:mouse|cursor|pointer)|where i am)$|^over here$/.test(t)) return { do: 'here' };
@@ -16,6 +18,7 @@ const words = (t, out) => {
   }
   if (!out) return null;
   if (/\b(?:in|out of) (?:my|the) way\b|^(?:move|move away|shift|step aside|move over|go away|excuse me)$/.test(t)) return { do: 'aside' };
+  if (/^(?:take|have) a (?:nap|rest)$|^nap(?: time)?$/.test(t)) return { do: 'nap' };
   if (/^(?:take a walk|go for a walk|walk around|wander(?: around)?|stroll|take a stroll|roam(?: around)?)$/.test(t)) return { do: 'stroll' };
   if (/^(?:stay|stay there|stay here|stand still|stop walking|stop moving|wait there|don't move|stop there|freeze)$/.test(t)) return { do: 'stay' };
   if (/^(?:do a )?(?:spin|twirl)(?: around)?$|^turn around$/.test(t)) return { do: 'spin' }; if (/^(?:dance|do a dance|start dancing|dance with me)$/.test(t)) return { do: 'dance' };
