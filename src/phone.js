@@ -59,7 +59,7 @@ function take(u) {
   if (q) { call('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {}); call('editMessageReplyMarkup', { chat_id: m.chat.id, message_id: m.message_id }).catch(() => {}); if (/^(?:yes|no):[\w-]{1,20}$/.test(q.data || '')) hear(q.data.split(':')[0], q.data.split(':')[1]); return; }
   const text = String(m.text || '').trim(), old = Date.now() / 1000 - m.date > 600;
   if (!text) return void send('I can only read typed messages here for now.'); if (old) return void send(`The laptop was off or asleep when you sent “${text.slice(0, 80)}”, so I haven’t done it. Send it again if you still want it.`); // nothing old runs by surprise
-  hear(/^\/start\b/.test(text) ? '' : text.slice(0, 1500));
+  hear(/^\/start\b/.test(text) ? '' : text.slice(0, 4096), undefined, String(m.reply_to_message?.text || '').slice(0, 4096));
 }
-function hear(text, ref) { if (!text) return void send('I’m here. What do you need?'); if (ref || /^\W*(?:stop|cancel|yes|yeah|yep|no|nope|ok|okay)\b.{0,20}$/i.test(text)) return void on.message(text, ref); line = line.then(() => on.message(text, ref)).catch((e) => console.error('phone', e.message)); }
+function hear(text, ref, quote) { if (!text) return void send('I’m here. What do you need?'); if (ref || /^\W*(?:stop|cancel|yes|yeah|yep|no|nope|ok|okay)\b.{0,20}$/i.test(text)) return void on.message(text, ref); line = line.then(() => on.message(text, ref, quote)).catch((e) => console.error('phone', e.message)); }
 module.exports = { init(o) { on = o; }, start, again() { if (load().token) start(); }, connect, forget, linked, bot, send, photo, typing, code: () => pair?.code || '' };

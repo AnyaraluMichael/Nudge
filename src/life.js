@@ -12,7 +12,13 @@ function startMedia() {
   c.stderr.on('data', (d) => console.error('media', String(d).slice(0, 200)));
   c.on('close', () => { helper = null; media = null; tell('media', null); if (++falls < 6) setTimeout(startMedia, 3000 * falls); });
 }
+/* a question to the helper, answered by id: a picture of a screen, or typing into an app */
+const asked = new Map(); let askN = 0; const b64 = (s) => (s ? Buffer.from(s, 'utf8').toString('base64') : '-');
+const ask = (what, args, ms) => new Promise((ok) => { if (!helper) return ok(null); const id = 'q' + ++askN, t = setTimeout(() => { asked.delete(id); ok(null); }, ms); asked.set(id, (m) => { clearTimeout(t); asked.delete(id); ok(m); }); helper.stdin.write([what, id, ...args].join(' ') + '\n'); });
+const shot = (r) => ask('shot', [r.x, r.y, r.width, r.height].map(Math.round), 9000).then((m) => (m?.png ? Buffer.from(m.png, 'base64') : null));
+const typeInto = (name, text, flags) => (!app.isPackaged && process.env.NUDGE_TEST_TYPE ? (fs.appendFileSync(process.env.NUDGE_TEST_TYPE, JSON.stringify({ name, text, flags }) + '\n'), Promise.resolve({ why: '', app: name || 'Front App' })) : ask('type', [b64(name), b64(text), '-' + flags], 60000));
 function heardMedia(m) {
+  if (m.id) return asked.get(m.id)?.(m);
   if (m.ready) return; if ('full' in m) return onFull(m); if (m.none || !m.title) { media = null; return tell('media', null); }
   const same = media && media.title === m.title && media.artist === m.artist; let art = same ? media.art : '';
   if (m.art) { try { const i = nativeImage.createFromBuffer(Buffer.from(m.art, 'base64')); if (!i.isEmpty()) { const { width: w, height: h } = i.getSize(), s = Math.min(w, h); art = 'data:image/jpeg;base64,' + i.crop({ x: (w - s) >> 1, y: (h - s) >> 1, width: s, height: s }).resize({ width: 168, height: 168, quality: 'best' }).toJPEG(86).toString('base64'); } } catch {} }
@@ -99,4 +105,4 @@ function quick(text) {
 const facts = () => [media && `Playing: ${media.title}${media.artist ? ` by ${media.artist}` : ''} (${media.playing ? 'playing' : 'paused'})`, timer() && `Timer: ${spell(left())} left${timer().label ? ` for ${timer().label}` : ''}${timer().paused ? ', paused' : ''}`, weather && `Weather in ${weather.place}: ${weather.t}°, ${weather.sky.toLowerCase()}; next days ${weather.days.slice(1, 5).map((d) => `${d.d} ${d.sky.toLowerCase()} ${d.lo}-${d.hi}° rain ${d.rain}%`).join(', ')}`, battery && `Battery: ${Math.round(battery.level * 100)}%${battery.charging ? ' charging' : ''}`].filter(Boolean).join('\n');
 const stats = () => tell('stats', { mem: Math.round((1 - os.freemem() / os.totalmem()) * 100), user: (() => { try { return os.userInfo().username; } catch { return ''; } })(), host: os.hostname() });
 const focusTo = (w) => { if (helper) helper.stdin.write(w + '\n'); }; // keep: remember the app in front. back: give it the keyboard again
-module.exports = { focusTo, init(o) { ({ tell, db, save, onTimer, onFull = onFull } = o); }, begin() { startMedia(); refreshWeather(); tray(); tell('timer', timer()); }, resend() { tell('media', media); tell('weather', weather); tell('timer', timer()); tray(); }, stop() { falls = 99; helper?.stdin.end(); }, setBattery(b) { battery = b; }, control, timerDo, tick, setPlace, refreshWeather, tray, trayAdd, trayDrop, power, quick, facts, stats, duration, spell };
+module.exports = { shot, typeInto, focusTo, init(o) { ({ tell, db, save, onTimer, onFull = onFull } = o); }, begin() { startMedia(); refreshWeather(); tray(); tell('timer', timer()); }, resend() { tell('media', media); tell('weather', weather); tell('timer', timer()); tray(); }, stop() { falls = 99; helper?.stdin.end(); }, setBattery(b) { battery = b; }, control, timerDo, tick, setPlace, refreshWeather, tray, trayAdd, trayDrop, power, quick, facts, stats, duration, spell };

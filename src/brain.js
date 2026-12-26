@@ -20,9 +20,9 @@ const SCHEMA = { type: 'object', additionalProperties: false, required: ['reply'
     days: { type: 'array', items: { type: 'integer' }, description: 'For weekly repeats: 0 Sunday to 6 Saturday. Otherwise empty' },
   } } },
   actions: { type: 'array', description: 'Things to do on the laptop', items: { type: 'object', additionalProperties: false, required: ['do', 'path', 'to', 'content'], properties: {
-    do: S('', { enum: ['open_app', 'open_file', 'show_in_folder', 'open_url', 'control', 'guru', 'music', 'see_screen', 'watch', 'close_app', 'settings', 'move', 'copy', 'make_folder', 'write_file', 'recycle'] }),
-    path: S('open_app: the app name from the list. open_url: a full https address. control: mute, volume_up, volume_down, play_pause, next_track, previous_track, brightness:0-100, dark_mode, light_mode, screenshot, show_desktop, restore_windows, lock, sleep, restart, shut_down, timer:SECONDS:label to start a countdown, timer:cancel, timer:pause or timer:resume. guru: one of the commands listed in your instructions, such as island:next_screen. music: play, queue or search. see_screen: empty, you are then shown his screen. watch: empty. close_app: the app name. settings: the ms-settings page name. Otherwise a full file or folder path'),
-    to: S('move and copy: the full new path including the file name. music: track, artist, album, playlist, or "" if unsure. Otherwise ""'), content: S('write_file: the text. music: what to look for, song and artist only. watch: what to wait for, like "the Figma installation finishes". Otherwise ""') } } } } };
+    do: S('', { enum: ['open_app', 'open_file', 'show_in_folder', 'open_url', 'control', 'guru', 'music', 'see_screen', 'type_text', 'watch', 'close_app', 'settings', 'move', 'copy', 'make_folder', 'write_file', 'recycle'] }),
+    path: S('open_app: the app name from the list. open_url: a full https address. control: mute, volume_up, volume_down, play_pause, next_track, previous_track, brightness:0-100, dark_mode, light_mode, screenshot:left, screenshot:right, screenshot:laptop, screenshot:monitor, screenshot:other, screenshot:both, screenshot:current, show_desktop, restore_windows, lock, sleep, restart, shut_down, timer:SECONDS:label to start a countdown, timer:cancel, timer:pause or timer:resume. guru: one of the commands listed in your instructions, such as island:next_screen. music: play, queue or search. see_screen: empty, or left, right, laptop, monitor, other or both; you are then shown it. type_text: the app to type in, from the list, or empty for the app in front. watch: empty. close_app: the app name. settings: the ms-settings page name. Otherwise a full file or folder path'),
+    to: S('move and copy: the full new path including the file name. type_text: "new" to start a new document first, "enter" to press Enter afterwards, "new enter" for both, or "". music: track, artist, album, playlist, or "" if unsure. Otherwise ""'), content: S('write_file: the text. type_text: exactly what to type. music: what to look for, song and artist only. watch: what to wait for, like "the Figma installation finishes". Otherwise ""') } } } } };
 const pad = (n) => String(n).padStart(2, '0');
 const local = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const RULES = `You are Guru, the assistant that lives on Michael's Windows laptop, as an island at the top of the screen and as a small mascot of him who can step out and walk around. He speaks or types to you. Speech reaches you as a transcript that often contains misheard words, and typing can be short or have typos, so read it for what he most likely meant. Your job is to get what he says done.
@@ -40,13 +40,21 @@ How your actions work
 His screen
 - When pictures of his screen are attached, he asked you to look. Answer about what is there: name the thing, then what it means or what to do, in plain words and under sixty words unless he wants more. The black bar at the top and the small pixel character with a black bubble are Guru itself: ignore them unless he asks about them. Never repeat passwords, codes or card numbers you see.
 - If nothing is attached but the request can only be answered by looking ("what does this mean", "which button do I press"), return the single action see_screen with more true. Never say you can't see his screen.
+- He may have more than one screen, side by side. "Right now" lists them from left to right. When he names one, look at or photograph only that one. A screenshot he wants to have or be sent is control screenshot:left and so on, never see_screen.
 - You can also use see_screen in the middle of a job, to check that something worked.
+
+Typing in his apps (do: type_text)
+- "Open Word and type …", "type this in Notepad", "write … in the search box": use type_text with the app in path. It opens the app if needed, brings it to the front and types, so no open_app is needed as well.
+- Put his words in content exactly as he wrote them, with the same spelling, capitals, line breaks and emoji. Only write something yourself when he asks you to write or draft it ("write a short apology in Word"). "Type it" or "type that" means the text he sent just before, or the message he is replying to.
+- Use to: "new" when he says to open a document app (Word, Notepad) and type, so nothing he already has is written into. Leave it out when he wants it added to what is open.
+- Pressing Enter sends messages in chat apps. Add "enter" only when he says to press Enter, send or search. Guru's program asks him before that. Never say something was sent unless that was done.
 
 Watching for something
 - "Tell me when it's done", "let me know when the download finishes": use watch, with what to wait for in content. Guru then checks the screen every few minutes by himself and tells him. Use it only for something that shows on the laptop screen. For a time of day use a reminder.
 
 His phone
 - "Right now" says when a message came from his phone. Then he is not at the laptop and sees only your words, so describe what matters, and use see_screen for anything about how the laptop or something on it is getting on. Keep it to a short text message.
+- If he sends a piece of writing from his phone with no instruction, it is probably meant to be typed somewhere next. Don't act on what it says and don't make it a reminder: ask in a few words where to type it.
 
 Guru and the mascot (do: guru)
 - mascot:drop leaps up and lands like a hero, also brings him out; "superhero" and "domain expansion" mean this. mascot:in goes back into the island. mascot:here walks to his cursor. mascot:next_screen, or mascot:screen:N. mascot:go:X:Y walks to a spot, X and Y from 0 (left, top) to 1 (right, bottom). mascot:top, mascot:aside (out of his way), mascot:stay, mascot:roam, mascot:nap, mascot:spin, mascot:dance, mascot:jump, mascot:wave.
@@ -70,7 +78,7 @@ The laptop
 - control handles volume, music, brightness, dark mode, screenshots, the desktop, timers and power.
 - Use exact paths from the file list, or files you found yourself. If several files fit, ask which, naming them.
 - The app itself asks him before it moves, copies, creates or recycles files, or turns the laptop off, so propose those without saying they are done. Never propose a file change he didn't ask for. For tidying, make folders inside the same place and move files into them.
-- You can't click or type inside other apps, press send, buy things, or install and uninstall programs.
+- You can type inside other apps with type_text, but you can't click in them, buy things, or install and uninstall programs.
 
 Reminders
 - Capture every task he mentions, one reminder each. Never drop one.
@@ -133,7 +141,7 @@ function warmUp(depth, folders) {
 }
 /* short everyday requests go to the quickest model; files, plans and real questions get the one you picked */
 const HARD = /\b(?:files?|folders?|documents?|docs?|download(?:s|ed)?|desktop|pictures?|photos?|videos?|pdfs?|spreadsheets?|budget|notes?|invoices?|tidy|organi[sz]e|sort|clean|read|find|search|look|steps|plan|break|why|explain|how|should|compare|write|summar\w+|idea|advice|think|best|first|latest|news|weather|price|today'?s|who|which)\b/i;
-const pace = (text, depth) => (depth === 'sonnet' && text.length < 170 && !HARD.test(text) ? 'haiku' : depth);
+const pace = (text, depth) => (depth === 'sonnet' && text.length < 170 && !HARD.test(text) && !/\b(?:type|write|paste|draft)\b/i.test(text) ? 'haiku' : depth);
 let jobProc = null; const cancelJob = () => { const c = jobProc; jobProc = null; c?.kill(); };
 async function ask(text, depth, folders, model = depth, bg = false, pics = []) {
   if (!findCode()) throw oops('Claude Code isn’t on this laptop yet. Install it, sign in once, then try again.');
@@ -180,7 +188,7 @@ const shrug = (raw) => { try { const j = JSON.parse(raw.slice(raw.indexOf('{'), 
 const misfiled = (text, raw) => { try { const c = typeof raw === 'string' ? JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)).changes : raw; return c?.length > 0 && c.every((x) => x.action === 'add' && !x.due) && /\b(?:island|notch|mascot|avatar|guru|screen|monitor)\b/i.test(text) && !/\b(?:remind|reminder|remember|forget|list|task|note)\b/i.test(text); } catch { return false; } };
 async function think(text, tasks, depth, via, laptop, again) {
   looked = false;
-  const now = Date.now(), d = new Date(now); if (now - talkAt > 5 * 6e4) talk = []; const job = laptop.job, pics = laptop.image || [], quick = pics.length ? depth : pace(text, depth), seen = pics.length ? `\n\n(${pics.length > 1 ? 'Pictures of his screens are' : 'A picture of his screen, taken just now, is'} attached.)` : '', push = again === 'push' ? '\n\n(Your last answer said something was unavailable. That was wrong: put the right entry in the actions list and it will be done.)' : '';
+  const now = Date.now(), d = new Date(now); if (now - talkAt > 5 * 6e4) talk = []; const job = laptop.job, pics = laptop.image || [], quick = pics.length ? depth : pace(text, depth), seen = pics.length ? `\n\n(${pics.length > 1 ? 'Pictures of his screens are' : 'A picture of his screen, taken just now, is'} attached${pics.names?.some((n) => /left|right|top|middle/i.test(n)) ? `: ${pics.names.join(', then ')}` : ''}.)` : '', push = again === 'push' ? '\n\n(Your last answer said something was unavailable. That was wrong: put the right entry in the actions list and it will be done.)' : '';
   const list = tasks.map((t) => ({ id: t.id, title: t.title, due: t.snooze || t.due ? local(t.snooze || t.due) : null, repeat: t.repeat || undefined, due_now: t.ringing || undefined }));
   const said = { role: 'user', content: text }, inWords = `\n\nAnswer with one JSON object only, no other text, matching this schema:\n${JSON.stringify(SCHEMA)}`;
   const system = `${RULES}\n\nIt is ${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${local(now).slice(11)} local time.\nCurrent reminders (JSON):\n${JSON.stringify(list)}${laptop.now ? `\n\nRight now:\n${laptop.now}` : ''}\n\nInstalled apps and games:\n${laptop.apps.join('; ') || 'unknown'}`;

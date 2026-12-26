@@ -30,8 +30,86 @@ static class GuruMedia {
     for (int i = 0; i < 6 && before != IntPtr.Zero && IsWindow(before) && GetForegroundWindow() != before; i++) { keybd_event(0, 0, 0, UIntPtr.Zero); keybd_event(0, 0, 2, UIntPtr.Zero); SetForegroundWindow(before); Thread.Sleep(60); }
     held = false;
   }
+  /* ---------- a picture of one exact part of the desktop, still or moving ---------- */
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  static void Shot(string id, int x, int y, int w, int h) {
+    try {
+      try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch { } // real pixels on every monitor, whatever its scaling
+      using (var b = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb)) { using (var g = System.Drawing.Graphics.FromImage(b)) g.CopyFromScreen(x, y, 0, 0, new System.Drawing.Size(w, h)); using (var m = new MemoryStream()) { b.Save(m, System.Drawing.Imaging.ImageFormat.Png); Say("{\"id\":" + S(id) + ",\"png\":\"" + Convert.ToBase64String(m.ToArray()) + "\"}"); } }
+    } catch (Exception e) { Console.Error.WriteLine("shot " + e.Message); Say("{\"id\":" + S(id) + ",\"why\":\"shot\"}"); }
+  }
+  /* ---------- typing into another app: only what you asked for, only into a text box, and it stops if another window comes up ---------- */
+  struct KI { public ushort Vk, Scan; public uint Flags, Time; public UIntPtr Extra; }
+  [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit, Size = 40)] struct In { [System.Runtime.InteropServices.FieldOffset(0)] public uint Type; [System.Runtime.InteropServices.FieldOffset(8)] public KI K; }
+  [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, In[] a, int size);
+  delegate bool Each(IntPtr h, IntPtr x);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr x);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int n);
+  [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
+  static uint Pid(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
+  static string Proc(IntPtr h) { try { return System.Diagnostics.Process.GetProcessById((int)Pid(h)).ProcessName.ToLowerInvariant(); } catch { return ""; } }
+  static string Desc(IntPtr h) { try { return System.Diagnostics.Process.GetProcessById((int)Pid(h)).MainModule.FileVersionInfo.FileDescription ?? ""; } catch { return ""; } }
+  static string Title(IntPtr h) { var s = new StringBuilder(300); GetWindowText(h, s, 300); return s.ToString(); }
+  static bool Has(string all, string part) { return System.Text.RegularExpressions.Regex.IsMatch(all, @"(?<![\w+])" + System.Text.RegularExpressions.Regex.Escape(part) + @"(?![\w+])", System.Text.RegularExpressions.RegexOptions.IgnoreCase); }
+  static IntPtr FindApp(string want) { // the front-most window that belongs to the app
+    IntPtr best = IntPtr.Zero; int top = 0; string flat = want.Replace(" ", "").ToLowerInvariant();
+    EnumWindows((h, x) => {
+      int cloaked = 0; if (!IsWindowVisible(h) || (GetWindowLong(h, -20) & 0x80) != 0) return true; DwmGetWindowAttribute(h, 14, out cloaked, 4); if (cloaked != 0) return true;
+      string t = Title(h), p = Proc(h); if (t == "" || p.StartsWith("guru") || p == "explorer") return true; string d = Desc(h);
+      int n = p == flat || string.Equals(d, want, StringComparison.OrdinalIgnoreCase) ? 3 : Has(d, want) ? 2 : Has(t, want) && p != "chrome" && p != "msedge" && p != "firefox" ? 1 : 0; if (n > top) { top = n; best = h; } return true;
+    }, IntPtr.Zero); return best;
+  }
+  static void Key(ushort vk, char c, bool up) { var i = new In[1]; i[0].Type = 1; i[0].K.Vk = vk; i[0].K.Scan = vk == 0 ? c : (ushort)0; i[0].K.Flags = (vk == 0 ? 4u : 0u) | (up ? 2u : 0u); SendInput(1, i, 40); }
+  static void Chord(ushort mod, ushort k) { Key(mod, '\0', false); Key(k, '\0', false); Key(k, '\0', true); Key(mod, '\0', true); }
+  static string Ready(int tries) { // is the cursor in something you can write in?
+    try {
+      for (int i = 0; i < tries; i++) {
+        var e = System.Windows.Automation.AutomationElement.FocusedElement;
+        if (e != null) {
+          var c = e.Current; var t = c.ControlType; bool web = c.FrameworkId == "Chrome" || c.FrameworkId == "Gecko"; object p; if (c.IsPassword) return "secret";
+          if (t == System.Windows.Automation.ControlType.Edit || t == System.Windows.Automation.ControlType.ComboBox || (!web && (t == System.Windows.Automation.ControlType.Document || t == System.Windows.Automation.ControlType.DataItem))) return "yes";
+          if (t != System.Windows.Automation.ControlType.Document && e.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out p) && !((System.Windows.Automation.ValuePattern)p).Current.IsReadOnly) return "yes";
+        }
+        Thread.Sleep(200);
+      }
+      return "no";
+    } catch (Exception e) { Console.Error.WriteLine("box " + e.Message); return "unknown"; }
+  }
+  static bool Reach(IntPtr top) { // an app whose message box isn't selected: put the cursor in the lowest text box it shows
+    try {
+      var A = System.Windows.Automation.AutomationElement.FromHandle(top); System.Windows.Automation.AutomationElement best = null; double low = double.MinValue;
+      foreach (System.Windows.Automation.AutomationElement e in A.FindAll(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.AndCondition(new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.Edit), new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.IsEnabledProperty, true), new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.IsPasswordProperty, false), new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.IsOffscreenProperty, false)))) { var r = e.Current.BoundingRectangle; if (!r.IsEmpty && r.Bottom > low) { low = r.Bottom; best = e; } }
+      if (best == null) return false; best.SetFocus(); Thread.Sleep(250); return true;
+    } catch (Exception e) { Console.Error.WriteLine("reach " + e.Message); return false; }
+  }
+  static readonly string[] Shells = { "cmd", "powershell", "pwsh", "powershell_ise", "windowsterminal", "openconsole", "conhost", "mintty", "bash", "wsl", "regedit", "mmc", "explorer", "consent", "credentialuibroker", "taskmgr" }, Browsers = { "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc" };
+  static string TypeInto(string want, string text, string flags, out string app) {
+    app = want; IntPtr h; if (want == "") { h = GetForegroundWindow(); if (h == IntPtr.Zero || Mine(h)) h = before; } else h = FindApp(want); if (h == IntPtr.Zero || !IsWindow(h)) return "notopen";
+    string who = Proc(h); if (Array.IndexOf(Shells, who) >= 0) return "shell"; if (want == "") { var d = Desc(h); app = d != "" ? d : Title(h); }
+    held = true; try {
+      if (IsIconic(h)) ShowWindow(h, 9);
+      for (int i = 0; i < 12 && GetForegroundWindow() != h; i++) { keybd_event(0, 0, 0, UIntPtr.Zero); keybd_event(0, 0, 2, UIntPtr.Zero); SetForegroundWindow(h); Thread.Sleep(100); }
+      uint pid = Pid(h); if (Pid(GetForegroundWindow()) != pid) return "front"; Thread.Sleep(300);
+      if (flags.Contains("n")) { Chord(0x11, 0x4E); Thread.Sleep(1500); if (Pid(GetForegroundWindow()) != pid) return "front"; }
+      bool browser = Array.IndexOf(Browsers, who) >= 0; string box = Ready(6); if (box == "no" && !browser && Reach(GetForegroundWindow())) box = Ready(4); if (box == "no") return "box"; if (box == "secret") return "secret";
+      int n = 0; foreach (char c in text) {
+        if (c == '\r') continue; if (c == '\n') Chord(0x10, 0x0D); else { Key(0, c == '\t' ? ' ' : c, false); Key(0, c == '\t' ? ' ' : c, true); } // Shift+Enter is a new line everywhere and never sends
+        if (++n % 16 == 0) { Thread.Sleep(14); if (Pid(GetForegroundWindow()) != pid) return "moved"; }
+      }
+      Thread.Sleep(120); if (flags.Contains("e")) { if (Pid(GetForegroundWindow()) != pid) return "moved"; Key(0x0D, '\0', false); Key(0x0D, '\0', true); }
+      before = GetForegroundWindow(); return "";
+    } finally { held = false; }
+  }
+  static readonly object oneAtATime = new object();
+  static string Text64(string s) { return s == "-" ? "" : Encoding.UTF8.GetString(Convert.FromBase64String(s)); }
   static async Task Command(string line) {
-    var word = line.Trim(); if (word == "keep") { Keep(); held = true; return; } if (word == "back") { Back(); return; }
+    var word = line.Trim(); var q = word.Split(' ');
+    if (q[0] == "shot" && q.Length == 6) { int x = int.Parse(q[2]), y = int.Parse(q[3]), wide = int.Parse(q[4]), high = int.Parse(q[5]); var th = new Thread(() => Shot(q[1], x, y, wide, high)); th.IsBackground = true; th.Start(); return; }
+    if (q[0] == "type" && q.Length == 5) { var th = new Thread(() => { lock (oneAtATime) { string app = "", why; try { why = TypeInto(Text64(q[2]), Text64(q[3]), q[4], out app); } catch (Exception e) { Console.Error.WriteLine("type " + e.Message); why = "failed"; } Say("{\"id\":" + S(q[1]) + ",\"why\":" + S(why) + ",\"app\":" + S(app) + "}"); } }); th.IsBackground = true; th.Start(); return; }
+    if (word == "keep") { Keep(); held = true; return; } if (word == "back") { Back(); return; }
     var s = now; if (s == null) return; var a = line.Trim().Split(' ');
     try {
       if (a[0] == "toggle") await s.TryTogglePlayPauseAsync(); else if (a[0] == "play") await s.TryPlayAsync(); else if (a[0] == "pause") await s.TryPauseAsync();

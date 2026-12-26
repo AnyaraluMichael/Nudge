@@ -101,6 +101,12 @@ async function plan(actions, folders, readFiles) {
     else if (a.do === 'open_url') { let u; try { u = new URL(p); } catch {} if (!u || !/^https?:$/.test(u.protocol) || u.username) no.push('That web address didn’t look right.'); else (readFiles && !KNOWN.test(u.href) ? ask : now).push({ do: 'open_url', path: u.href, label: `Open ${u.hostname.replace(/^www\./, '')}${readFiles ? u.pathname + u.search : ''}`.slice(0, 160) }); }
     else if (a.do === 'control' && /^timer:\d{1,5}(?::|$)/.test(p)) { const [, n, l = ''] = p.split(':'); now.push({ do: 'timer', ms: n * 1000, name: l, label: `Timer, ${life.spell(n * 1000)}${l ? ` for ${l}` : ''}` }); }
     else if (a.do === 'music') { const q = String(a.content || '').trim().slice(0, 120); if (q && /^(?:play|queue|search)$/.test(p)) { const x = { do: 'music', what: p, kind: /^(?:track|artist|album|playlist)$/.test(to) ? to : '', q }; now.push({ ...x, label: MUSIC(x) }); } }
+    else if (a.do === 'type_text') {
+      const text = String(a.content || '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, 4000), enter = /enter/i.test(to); if (!text && !enter) continue; if (SHELL.test(p)) { no.push('I don’t type into command windows.'); continue; }
+      let m = null; if (p) { await getApps(); m = match(p); } const name = m?.sure ? m.app.name : p.slice(0, 60), x = { do: 'type_text', name, app: m?.sure ? m.app : null, text, enter, fresh: /new/i.test(to) }, bit = text.replace(/\s+/g, ' ').trim();
+      (enter || readFiles ? ask : now).push({ ...x, label: `Type “${bit.length > 70 ? bit.slice(0, 67) + '…' : bit}” in ${name || 'the app in front'}${enter ? ' and press Enter' : ''}` });
+    }
+    else if (a.do === 'control' && /^screenshot:(?:left|right|laptop|monitor|other|both|current)$/.test(p)) now.push({ do: 'shot', which: p.slice(11), label: 'Screenshot' });
     else if (a.do === 'watch') { const q = String(a.content || '').trim().slice(0, 200); if (q) now.push({ do: 'watch', q, label: `Watching for: ${q}` }); }
     else if (a.do === 'guru') { const g = itself(p); if (g) now.push({ do: 'guru', path: p, label: g[1] }); }
     else if (a.do === 'settings') { if (/^[a-z][a-z-]{1,40}$/.test(p)) now.push({ do: 'settings', path: p, label: `Open ${p.replace(/-/g, ' ')} settings` }); }
@@ -139,6 +145,8 @@ async function perform(list, folders) {
     else if (a.do === 'show_in_folder') shell.showItemInFolder(a.path);
     else if (a.do === 'music') a.label = await music(a);
     else if (a.do === 'watch') watch(a.q);
+    else if (a.do === 'shot' || (a.do === 'control' && a.path === 'screenshot' && snap.away())) a.label = await snap(a.which || 'both');
+    else if (a.do === 'type_text') a.label = await typeText(a);
     else if (a.do === 'guru') await self(a.path);
     else if (a.do === 'power') setTimeout(() => life.power(a.path), 900);
     else if (a.do === 'settings') await shell.openExternal('ms-settings:' + a.path);
@@ -172,5 +180,21 @@ async function quick(text) {
   if (!x) return /^(?:start|play|run)/i.test(t) ? null : { miss: m[1] }; if (/^(?:start|run|play)/i.test(t) && !x.sure) return null;
   return x.sure ? { now: [{ do: 'open_app', app: x.app, label: `Open ${x.app.name}` }] } : { reply: `I couldn’t find ${m[1].replace(/^./, (c) => c.toUpperCase())} exactly. The closest is ${x.app.name}.`, ask: [{ do: 'open_app', app: x.app, label: `Open ${x.app.name}` }] };
 }
-let watch = () => {};
-module.exports = { onWatch(f) { watch = f; }, MUSIC, windows, onSelf(f) { self = f; }, oops, itself, getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };
+let watch = () => {}, snap = Object.assign(async () => { throw new Error('not ready'); }, { away: () => false }), ready = () => {};
+const SHELL = /\b(?:cmd|command (?:prompt|line)|powershell|(?:windows )?terminal|git bash|wsl|ubuntu|registry editor|regedit|run (?:box|dialog)|task manager)\b/i;
+const NOTYPE = { front: (n) => `Windows wouldn’t bring ${n} to the front, so I haven’t typed anything.`, box: (n) => `${n} is open, but no text box is selected, so I haven’t typed anything.`, secret: () => 'The cursor is in a password box, so I haven’t typed anything.', shell: () => 'I don’t type into command windows.', moved: (n) => `Another window came up while I was typing in ${n}, so I stopped partway. Check what’s there.`, notopen: (n) => (n ? `${n} didn’t open in time, so I haven’t typed anything.` : 'No app is in front, so I haven’t typed anything. Tell me which one.') };
+async function typeText(a) {
+  ready(); const flags = (a.fresh ? 'n' : '') + (a.enter ? 'e' : ''), go = () => life.typeInto(a.name, a.text, flags); let r = await go();
+  if (r?.why === 'notopen' && a.app) { await launch(a.app); for (const end = Date.now() + 25000; r?.why === 'notopen' && Date.now() < end;) { await new Promise((k) => setTimeout(k, 900)); r = await go(); } }
+  if (!r || r.why) throw oops(NOTYPE[r?.why] ? NOTYPE[r.why](a.name || r.app) : 'The typing didn’t work. Try again.'); return `Typed it in ${a.name || r.app}${a.enter ? ' and pressed Enter' : ''}`;
+}
+/* words he spelled out exactly, in quotes or after a colon, or the message he points at: typed as they are, with no thinking in between */
+async function dictated(text, before = '') {
+  let t = String(text).trim().replace(/^\W*(?:(?:hey|ok|okay|michael|guru|please|now|(?:can|could|will) you|i want you to)\b\W*)*/i, ''), enter = false; t = t.replace(/\s*,?\s*(?:and|then)(?: then)? (?:press|hit) enter\W*$/i, () => { enter = true; return ''; });
+  const V = '(?:type|write|paste|put)(?: out| in(?= *[:"“]))?', open = new RegExp(`^(?:open|launch|start)(?: up)?\\s+(.{2,40}?)\\s*(?:,|\\band\\b|\\bthen\\b)[\\s,]*(?:then\\s+)?${V}\\s*([\\s\\S]+)$`, 'i').exec(t), into = !open && new RegExp(`^${V}\\s*([\\s\\S]+?)\\s+(?:in|into|inside|on)\\s+(?:the |my )?([^"“”:\\n]{2,40}?)(?: app)?\\W*$`, 'i').exec(t), first = !open && !into && new RegExp(`^(?:in|on)\\s+(.{2,40}?),?\\s+${V}\\s*([\\s\\S]+)$`, 'i').exec(t), colon = !open && !into && !first && /^(?:type|write|paste|put)(?: this| it| that)?\s+(?:in|into|on)\s+(?:the |my )?([^:"“\n]{2,40}?)\s*(:[\s\S]+)$/i.exec(t);
+  const [name, rest] = open ? [open[1], open[2]] : into ? [into[2], into[1]] : first ? [first[1], first[2]] : colon ? [colon[1], colon[2]] : []; if (!name) return null;
+  const said = rest.trim(), q = /^:?\s*(?:"([\s\S]+)"|“([\s\S]+)”)\W?$/.exec(said) || /^(?:this|the following)?\s*:\s*([\s\S]+)$/i.exec(said), words = q ? q[1] || q[2] : /^(?:it|this|that|(?:this|that|my last) (?:message|text|one)|what i (?:just )?(?:sent|said|typed))\W*$/i.test(said) ? before : ''; if (!words) return null;
+  await getApps(); const n = name.replace(/^(?:the|my)\s+/i, '').replace(/\s+app$/i, ''), m = match(n); if (!SHELL.test(n) && !m?.sure) return null;
+  return { do: 'type_text', path: m?.app.name || n, content: words, to: `${open && /\b(?:notepad|word|wordpad)\b/i.test(n) ? 'new' : ''} ${enter ? 'enter' : ''}` };
+}
+module.exports = { dictated, onSnap(f, away) { snap = Object.assign(f, { away }); }, onType(f) { ready = f; }, onWatch(f) { watch = f; }, MUSIC, windows, onSelf(f) { self = f; }, oops, itself, getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };

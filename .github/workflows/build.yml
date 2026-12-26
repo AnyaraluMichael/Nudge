@@ -24,9 +24,9 @@ jobs:
           $f = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
           $w = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\UnionMetadata\10.*\Windows.winmd" | Sort-Object FullName | Select-Object -Last 1
           New-Item -ItemType Directory -Force helper\bin | Out-Null
-          & "$f\csc.exe" /nologo /optimize /target:exe /platform:x64 /out:helper\bin\guru-media.exe "/r:$($w.FullName)" "/r:$f\System.Runtime.WindowsRuntime.dll" "/r:$f\System.Runtime.dll" "/r:$f\System.Runtime.InteropServices.WindowsRuntime.dll" "/r:$f\System.Threading.Tasks.dll" helper\Media.cs
+          & "$f\csc.exe" /nologo /optimize /target:exe /platform:x64 /out:helper\bin\guru-media.exe "/r:$($w.FullName)" "/r:$f\System.Runtime.WindowsRuntime.dll" "/r:$f\System.Runtime.dll" "/r:$f\System.Runtime.InteropServices.WindowsRuntime.dll" "/r:$f\System.Threading.Tasks.dll" /r:System.Drawing.dll "/r:$f\WPF\UIAutomationClient.dll" "/r:$f\WPF\UIAutomationTypes.dll" "/r:$f\WPF\WindowsBase.dll" helper\Media.cs
           if ($LASTEXITCODE) { exit 1 }; Get-Item helper\bin\guru-media.exe
-      - run: node test/speech.js && node test/words.js && npm run build && npx electron test/hands.js && npx electron test/controls.js && npm run dist
+      - run: node test/speech.js && node test/words.js && node test/ask.js && npm run build && npx electron test/hands.js && npx electron test/controls.js && npm run dist
       - name: Install over an old copy that is still running
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
@@ -52,7 +52,7 @@ jobs:
       - name: Let him live his own life
         run: node test/alive.js "$GURU" && node test/gaze.js "$GURU"
       - name: Type to him
-        run: node test/type.js "$GURU" && node test/keys.js "$GURU"
+        run: node test/type.js "$GURU" && node test/keys.js "$GURU" && node test/reach.js "$GURU"
       - name: Update itself over the air
         run: |
           mkdir -p keep && mv dist/Guru-Setup.exe dist/Guru-Setup.exe.blockmap dist/latest.yml keep/
