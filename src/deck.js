@@ -103,7 +103,7 @@ export function makeDeck({ nudge, icon, $, esc, at, time, dayDiff, soon, state, 
   }
   /* ---------- tray ---------- */
   function shelf() {
-    set($('b-tray'), tray.length ? `<ul class="shelf">${tray.map((f) => `<li draggable="true" data-p="${esc(f.p)}" title="${esc(f.name)}">${f.pic ? `<img src="${f.pic}" alt="" draggable="false">` : icon('tray')}<span>${esc(f.name)}</span><button class="icon" aria-label="Take ${esc(f.name)} off the tray">${icon('close')}</button></li>`).join('')}</ul><div class="tf"><span>Drag a file out to use it. Your files stay where they are.</span><button class="btn" id="tClear">Clear tray</button></div>` : `<div class="hole">${icon('drop')}<strong>Drop files here</strong><span>Keep things handy, then drag them into any app. Your files stay where they are.</span></div>`); layout();
+    set($('b-tray'), tray.length ? `<ul class="shelf">${tray.map((f) => `<li draggable="true" data-p="${esc(f.p)}" title="${esc(f.link || f.name)}">${f.pic ? `<img src="${f.pic}" alt="" draggable="false">` : icon(f.kind || 'tray')}<span>${esc(f.name)}</span><button class="icon" aria-label="Take ${esc(f.name)} off the tray">${icon('close')}</button></li>`).join('')}</ul><div class="tf"><span>Drag a file out to use it. Your files stay where they are.</span><button class="btn" id="tClear">Clear tray</button></div>` : `<div class="hole">${icon('drop')}<strong>Drop files here</strong><span>Keep things handy, then drag them into any app. Your files stay where they are.</span></div>`); layout();
   }
   /* ---------- mirror: the camera is only on while you can see it ---------- */
   let cam = null;

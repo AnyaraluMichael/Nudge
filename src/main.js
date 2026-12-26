@@ -1,6 +1,6 @@
 const { powerSaveBlocker, app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, globalShortcut, dialog, powerMonitor, utilityProcess, safeStorage, shell, session } = require('electron');
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), os = require('os'), pulse = require('./pulse');
-const { nextOccurrence, clearCut, parseMany } = require('./parse'), brain = require('./brain'), hands = require('./hands'), life = require('./life'), spotify = require('./spotify'), eyes = require('./eyes'), phone = require('./phone'), { AsyncLocalStorage } = require('async_hooks'), avatar = require('./avatar'), { words } = require('./avatar-words');
+const { nextOccurrence, clearCut, parseMany } = require('./parse'), brain = require('./brain'), hands = require('./hands'), life = require('./life'), spotify = require('./spotify'), eyes = require('./eyes'), phone = require('./phone'), shelf = require('./tray'), { AsyncLocalStorage } = require('async_hooks'), avatar = require('./avatar'), { words } = require('./avatar-words');
 const WIN_W = 760, WIN_H = 580, TOP = 12, MIN = 6e4;
 const KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Control+Alt+R', 'F9'], LIST_KEY = 'Control+Alt+N', TYPE_KEYS = ['Control+Alt+T', 'Control+Alt+Y', 'Control+Shift+Y', 'F8'], pretty = (k) => k.replace('Control', 'Ctrl').replace(/\+/g, ' + ');
 const PHRASES = [{ id: 'hey-michael', say: 'Hey Michael' }, { id: 'michael', say: 'Michael' }, { id: 'hey-guru', say: 'Hey Guru' }], phrase = () => PHRASES.find((p) => p.id === db.settings.phrase) || PHRASES[0];
@@ -72,6 +72,8 @@ const on = {
     text = String(text).replace(/^\W*(?:(?:hey|hi|okay|ok)\W+)?(?:michael|guru)\s*[,.!:]+\s*(?=\w)/i, ''); // “Michael, …” after the shortcut
     if (HUSH.test(text) || LOUD.test(text) || (db.settings.quiet && /^\W*unmute\W*$/i.test(text))) { const v = HUSH.test(text), was = !!db.settings.quiet; hush(v); return tell('thought', { reply: v ? `Muted. No microphone and no sounds. ${typeOk ? pretty(db.settings.typeKey) + ' to type' : 'Click me'}, or type “unmute”.` : was ? `I’m back. ${db.settings.wake ? `Say “${phrase().say}” any time.` : 'Press the shortcut to talk.'}` : 'I wasn’t muted.', changes: [], brief: true }); }
     if (job && !waiting && STOP.test(text)) { stopJob(); return tell('thought', { reply: 'Okay, I’ve stopped.', changes: [], brief: true }); }
+    const kept = shelf.wanted(text), urls = kept ? (kept.links.length ? kept.links : kept.it ? shelf.links(from.getStore()?.before) : []) : [];
+    if (urls.length) { brain.cool(); await life.trayLinks(urls); return tell('thought', { reply: '', changes: [], did: [`In your tray: ${urls.map(shelf.title).join(', ')}`] }); }
     const spoken = await hands.dictated(text, from.getStore()?.before).catch(() => null);
     if (spoken) { const todo = await planned([spoken], [], false); if (from.getStore()) phone.typing(); brain.cool(); const r = todo.now.length ? await hands.perform(todo.now, []) : { done: [], failed: [], why: [] }; return tell('thought', { reply: [...todo.no, ...r.why, ...r.failed.map((x) => `I couldn’t do this: ${x}.`)].join(' '), changes: [], did: r.done, ask: hold(todo.ask) }); }
     const frame = await hands.windowed(text).catch(() => null); if (frame) { brain.cool(); const todo = await planned([frame], [], false), r = await hands.perform(todo.now, []); return tell('thought', { reply: [...r.why, ...r.failed.map((x) => `I couldn’t do this: ${x}.`)].join(' '), changes: [], did: r.done, brief: !r.why.length }); }
@@ -122,7 +124,7 @@ const on = {
   timer({ do: what, x }) { life.timerDo(what, x); },
   battery(b) { life.setBattery(b); }, stats() { life.stats(); },
   place(name) { life.setPlace(name); },
-  trayAdd(list) { life.trayAdd(Array.isArray(list) ? list : []); }, trayDrop(p) { life.trayDrop(p); }, trayOpen(p) { if ((db.settings.tray || []).includes(p)) shell.showItemInFolder(p); },
+  trayAdd(list) { life.trayAdd(Array.isArray(list) ? list : []); }, trayDrop(p) { life.trayDrop(p); }, trayOpen(p) { if (!(db.settings.tray || []).includes(p)) return; const u = shelf.linkOf(p); if (u) shell.openExternal(u); else shell.showItemInFolder(p); },
   async trayDrag(p) { if (!(db.settings.tray || []).includes(p) || !fs.existsSync(p)) return life.tray(); let icon; try { icon = await app.getFileIcon(p, { size: 'normal' }); } catch {} if (!icon || icon.isEmpty()) icon = nativeImage.createFromPath(path.join(__dirname, 'tray.png')); win.webContents.startDrag({ file: p, icon }); },
   power(what) { life.power(what); }, // the island makes you hold the button for these
 
@@ -234,7 +236,23 @@ async function snap(which) {
 }
 const glance = (o, text) => { const p = o.actions.find((a) => a.do === 'see_screen')?.path || ''; return /^(?:left|right|laptop|monitor|other|both)$/.test(p) ? (p === 'monitor' ? 'external screen' : `${p} screens`) : text; };
 let lastText = ''; // what he sent just before, for "type that in Word"
-async function fromPhone(text, ref, quote) { // the next message waits for this one's answer, but never for a whole job
+/* things for the tray: pictures and files he sends land in Downloads, From my phone, and the tray points at them */
+let gave = { at: 0, list: [] }, expecting = 0; const offers = new Map();
+async function keep(list) {
+  const dir = path.join(app.getPath('downloads'), 'From my phone'), got = [], bad = []; fs.mkdirSync(dir, { recursive: true }); phone.typing();
+  for (const f of list) try { const to = f.path && fs.existsSync(f.path) ? f.path : shelf.fresh(dir, f.name); if (to !== f.path) { await phone.fetchTo(f, to); if (process.platform === 'win32') try { fs.writeFileSync(to + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n'); } catch {} f.path = to; } got.push(to); } catch (e) { console.error('keep', e.message); bad.push(e.say || `I couldn’t save ${f.name}.`); }
+  if (got.length) await life.trayAdd(got); gave.at = Date.now(); phone.send([got.length ? `✓ In your tray: ${got.map((p) => path.basename(p)).join(', ')}` : '', ...bad].filter(Boolean).join('\n'));
+}
+function offer(say, x) { const id = crypto.randomUUID().slice(0, 8); offers.set(id, x); if (offers.size > 30) offers.delete(offers.keys().next().value); phone.send(say, [['Put in my tray', 'tray:' + id]]); }
+async function fromFiles(list, caption) {
+  gave = { at: Date.now(), list }; lastText = ''; if (shelf.wanted(caption) || (!caption.trim() && Date.now() < expecting)) { expecting = 0; return keep(list); }
+  offer(caption.trim() ? 'All I can do with something you send from your phone is put it in your tray. Shall I?' : `Got ${list.length > 1 ? `${list.length} things` : 'it'}. Put ${list.length > 1 ? 'them' : 'it'} in your tray?`, { list });
+}
+async function fromPhone(text, ref, quote, file) {
+  if (ref && text === 'tray') { const o = offers.get(ref); offers.delete(ref); if (!o) return phone.send('That one has expired. Send it again.'); if (o.list) return keep(o.list); await life.trayLinks(o.links); return phone.send(`✓ In your tray: ${o.links.map(shelf.title).join(', ')}`); }
+  const kept = ref ? null : shelf.wanted(text);
+  if (kept?.it) { if (file) return keep([file]); if (!shelf.links(quote || lastText).length) { if (!quote && Date.now() - gave.at < 36e5 && gave.list.length) return keep(gave.list); if (!quote) { expecting = Date.now() + 10 * 6e4; return phone.send('Send it here and I’ll put it in your tray.'); } } }
+  else if (!ref && !kept) { const l = shelf.links(text); if (l.length && !text.replace(/\S*(?:\.\w{2,}|:\/\/)\S*/g, '').trim()) { if (Date.now() < expecting) { expecting = 0; await life.trayLinks(l); return phone.send(`✓ In your tray: ${l.map(shelf.title).join(', ')}`); } lastText = text; return offer(`Got the link${l.length > 1 ? 's' : ''}. Tell me what to do with ${l.length > 1 ? 'them' : 'it'}, or put ${l.length > 1 ? 'them' : 'it'} in your tray:`, { links: l }); } } // the next message waits for this one's answer, but never for a whole job
   let free; const started = new Promise((r) => { free = r; }); return Promise.race([started, answer(text, ref, free, quote)]);
 }
 async function answer(text, ref, free, quote) {
@@ -305,7 +323,7 @@ async function runJob(text, folders, out, todo, did, shown) {
   tell('finished', { reply: bad && !out.more ? bad : end, did: [...new Set(me.did)], changes: me.shown, short: short || !!bad });
 }
 const cant = (why) => setTimeout(() => tell('note', ['Not this time', why || 'That didn’t work.']), 60);
-const guruFacts = () => { const l = screen.getAllDisplays(), s = db.settings, lr = eyes.order(), i = (d) => l.findIndex((x) => x.id === d.id) + 1; return `Screens: ${l.map((d, n) => `${n + 1} ${d.label || (d.internal ? 'laptop screen' : 'monitor')}${d.id === screen.getPrimaryDisplay().id ? ' (main)' : ''}`).join(', ')}${lr.length > 1 ? `. From left to right: ${lr.join(', ')}` : ''}\nGuru: the mascot is ${avatar.isOut() ? `out, on screen ${i(avatar.where())}` : `inside the island, on screen ${i(screen.getDisplayNearestPoint({ x: Math.round(cur.x), y: Math.round(cur.y) }))}`}; mascot size ${s.avatarSize || 'small'}; sounds ${s.mute ? 'off' : 'on'}; ${s.roam === false ? 'staying put' : 'free to roam'}`; };
+const guruFacts = () => { const l = screen.getAllDisplays(), s = db.settings, lr = eyes.order(), i = (d) => l.findIndex((x) => x.id === d.id) + 1; return `Screens: ${l.map((d, n) => `${n + 1} ${d.label || (d.internal ? 'laptop screen' : 'monitor')}${d.id === screen.getPrimaryDisplay().id ? ' (main)' : ''}`).join(', ')}${lr.length > 1 ? `. From left to right: ${lr.join(', ')}` : ''}\nGuru: the mascot is ${avatar.isOut() ? `out, on screen ${i(avatar.where())}` : `inside the island, on screen ${i(screen.getDisplayNearestPoint({ x: Math.round(cur.x), y: Math.round(cur.y) }))}`}; mascot size ${s.avatarSize || 'small'}; sounds ${s.mute ? 'off' : 'on'}; ${s.roam === false ? 'staying put' : 'free to roam'}\nHis tray: ${(s.tray || []).map((p) => (shelf.linkOf(p) ? `${p} (link to ${shelf.linkOf(p)})` : p)).join('; ') || 'empty'}`; };
 const area = (p) => screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea;
 const clamp = (v, a, b) => Math.max(a, Math.min(Math.max(a, b), v));
 let raw = { w: 200, h: 44, mode: 'pill' }, K = 1; // the same share of every screen, whatever its size or Windows' scaling
@@ -455,7 +473,7 @@ app.whenReady().then(() => {
   tray.on('click', () => summon(true)); tray.on('right-click', () => tray.popUpContextMenu(menu()));
   for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => setTimeout(() => { place(true); avatar.screens(); }, 300));
   powerMonitor.on('lock-screen', () => { locked = true; }); powerMonitor.on('unlock-screen', () => { locked = false; keys(); tell('rearm'); });
-  phone.init({ message: fromPhone, code: (c) => tell('phone', { bot: phone.bot(), code: c }), paired: () => { show(); tell('phone', { done: true }); }, lost: () => { phone.forget(); show(); tell('note', ['Your phone is disconnected', 'Telegram stopped accepting the bot. Right-click me and choose Connect my phone.']); } }); phone.start(); hands.onWatch(startWatch); hands.onPlace(eyes.places); hands.onSnap(snap, () => !!from.getStore()); hands.onType(() => { if (locked) throw hands.oops('The laptop is locked, so I can’t work in its apps. Unlock it first.'); });
+  phone.init({ message: fromPhone, files: fromFiles, code: (c) => tell('phone', { bot: phone.bot(), code: c }), paired: () => { show(); tell('phone', { done: true }); }, lost: () => { phone.forget(); show(); tell('note', ['Your phone is disconnected', 'Telegram stopped accepting the bot. Right-click me and choose Connect my phone.']); } }); phone.start(); hands.onWatch(startWatch); hands.onPlace(eyes.places); hands.onSnap(snap, () => !!from.getStore()); hands.onType(() => { if (locked) throw hands.oops('The laptop is locked, so I can’t work in its apps. Unlock it first.'); });
   powerMonitor.on('resume', () => { phone.again(); keys(); place(true); tick(); tell('rearm'); life.refreshWeather(); });
   setTimeout(life.begin, 1200); app.on('will-quit', () => life.stop());
   setTimeout(updates, 15000); setInterval(updates, 4 * 36e5); setTimeout(() => { hands.getApps().catch(() => {}); if (linked() === 'plan' && db.settings.files) hands.index(reach()); ears().postMessage({ type: db.settings.wake ? 'ready' : 'idle' }); }, 4000); setInterval(tick, 1000); poll();

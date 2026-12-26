@@ -1,4 +1,5 @@
 // What Guru can do on the laptop. Opening things is instant. Anything that changes a file is described first and only runs after a yes.
+const shelf = require('./tray');
 const { app, shell } = require('electron'), fs = require('fs'), path = require('path'), { spawn, execFile } = require('child_process'), life = require('./life');
 const WIN = process.platform === 'win32';
 const run = (exe, args, ms = 20000) => new Promise((ok) => execFile(exe, args, { windowsHide: true, timeout: ms, maxBuffer: 2e7, encoding: 'utf8' }, (e, out) => ok(e ? '' : out)));
@@ -109,6 +110,11 @@ async function plan(actions, folders, readFiles) {
       (enter || readFiles ? ask : now).push({ ...x, label: `Type “${bit.length > 70 ? bit.slice(0, 67) + '…' : bit}” in ${name || 'the app in front'}${enter ? ' and press Enter' : ''}` });
     }
     else if (a.do === 'control' && /^screenshot:(?:left|right|laptop|monitor|other|both|current)$/.test(p)) now.push({ do: 'shot', which: p.slice(11), label: 'Screenshot' });
+    else if (a.do === 'tray_add') {
+      const l = /^(?:https?:|www\.)/i.test(p) ? shelf.links(p) : []; if (l.length) { now.push({ do: 'tray_add', link: l[0], label: `Put ${shelf.title(l[0])} in your tray` }); continue; }
+      const root = folders.some((f) => low(real(f)) === low(real(p || '.'))); if (!(root || allowed(p, folders))) no.push('That’s outside the folders you’ve allowed me.'); else if (!fs.existsSync(p)) no.push(`I couldn’t find ${base(p)}.`); else now.push({ do: 'tray_add', path: p, label: `Put ${base(p)} in your tray` });
+    }
+    else if (a.do === 'tray_remove') { if (p === 'all') now.push({ do: 'tray_remove', path: null, label: 'Emptied your tray' }); else { const w = low(p.trim()), t = life.trayList(), hit = t.find((x) => low(x) === w) || t.find((x) => low(base(x)) === low(base(p.trim())) || low(base(x)) === w + '.url'); if (!hit) no.push(`${base(p.trim())} isn’t in your tray.`); else now.push({ do: 'tray_remove', path: hit, label: `Took ${base(hit).replace(/\.url$/i, '')} off your tray` }); } }
     else if (a.do === 'window') {
       const w = to.toLowerCase(), side = /\b(left|right|top|bottom)_half\b/.exec(w)?.[1], where = /\bscreen:(left|right|laptop|monitor|other)\b/.exec(w)?.[1] || '', verb = /\bminimi[sz]e/.test(w) ? 'min' : side || (/\bmaximi[sz]e|\bfull/.test(w) ? 'max' : /\brestore/.test(w) ? 'restore' : where ? 'move' : ''); if (!verb) continue;
       let m = null; if (p) { await getApps(); m = match(p); } now.push({ do: 'window', name: m?.sure ? m.app.name : p.slice(0, 60), app: m?.sure ? m.app : null, verb, where, label: { min: `Minimize ${p || 'the window'}`, max: `Make ${p || 'the window'} full screen`, restore: `Put ${p || 'the window'} back to normal size` }[verb] || `Move ${p || 'the window'}` });
@@ -155,6 +161,8 @@ async function perform(list, folders) {
     else if (a.do === 'shot' || (a.do === 'control' && a.path === 'screenshot' && snap.away())) a.label = await snap(a.which || 'both');
     else if (a.do === 'type_text') a.label = await typeText(a);
     else if (a.do === 'window') a.label = await arrange(a);
+    else if (a.do === 'tray_add') await (a.link ? life.trayLinks([a.link]) : life.trayAdd([a.path]));
+    else if (a.do === 'tray_remove') await life.trayDrop(a.path);
     else if (a.do === 'guru') await self(a.path);
     else if (a.do === 'power') setTimeout(() => life.power(a.path), 900);
     else if (a.do === 'settings') await shell.openExternal('ms-settings:' + a.path);

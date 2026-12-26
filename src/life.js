@@ -63,13 +63,16 @@ async function refreshWeather() {
 }
 async function setPlace(name) { let p; try { p = await find(String(name).slice(0, 80)); } catch { return tell('place', 'Couldn’t reach the weather service. Check your internet.'); } if (!p) return tell('place', 'I couldn’t find that place. Try the nearest big town.'); db.settings.place = p; save(); await refreshWeather(); tell('place', ''); }
 
-/* ---------- file tray: keeps a shortcut to each file, never a copy ---------- */
+/* ---------- file tray: keeps a shortcut to each file, never a copy. A link is a small shortcut file of its own ---------- */
+const shelf = require('./tray'), linkDir = () => path.join(app.getPath('userData'), 'tray-links');
+const trayLinks = (l) => trayAdd(l.map((u) => shelf.addLink(linkDir(), u)));
 async function tray() {
   const list = (db.settings.tray || []).filter((p) => fs.existsSync(p)); db.settings.tray = list;
-  tell('tray', await Promise.all(list.map(async (p) => { let pic = ''; try { pic = /\.(png|jpe?g|webp|gif|bmp)$/i.test(p) && process.platform === 'win32' ? (await nativeImage.createThumbnailFromPath(p, { width: 96, height: 96 })).toDataURL() : (await app.getFileIcon(p, { size: 'large' })).toDataURL(); } catch {} return { p, name: path.basename(p), pic }; })));
+  tell('tray', await Promise.all(list.map(async (p) => { let pic = ''; try { pic = /\.(png|jpe?g|webp|gif|bmp)$/i.test(p) && process.platform === 'win32' ? (await nativeImage.createThumbnailFromPath(p, { width: 96, height: 96 })).toDataURL() : (await app.getFileIcon(p, { size: 'large' })).toDataURL(); } catch {} const link = shelf.linkOf(p); let dir = false; try { dir = fs.statSync(p).isDirectory(); } catch {} return { p, name: link ? path.basename(p, path.extname(p)) : path.basename(p), pic: link || dir ? '' : pic, kind: link ? 'link' : dir ? 'folder' : '', link }; })));
 }
 function trayAdd(paths) { db.settings.tray = [...new Set([...(db.settings.tray || []), ...paths.filter((p) => typeof p === 'string' && path.isAbsolute(p) && fs.existsSync(p))])].slice(-24); save(); return tray(); }
-function trayDrop(p) { db.settings.tray = p ? (db.settings.tray || []).filter((x) => x !== p) : []; save(); return tray(); }
+function trayDrop(p) { for (const x of p ? [p] : db.settings.tray || []) if ((db.settings.tray || []).includes(x) && path.dirname(x) === linkDir()) fs.rmSync(x, { force: true }); // only the shortcuts he made himself; your files are never touched
+  db.settings.tray = p ? (db.settings.tray || []).filter((x) => x !== p) : []; save(); return tray(); }
 
 /* ---------- power ---------- */
 const POWER = { lock: ['Lock', 'rundll32.exe', ['user32.dll,LockWorkStation']], sleep: ['Sleep', 'rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0']], restart: ['Restart', 'shutdown.exe', ['/r', '/t', '0']], off: ['Shut down', 'shutdown.exe', ['/s', '/t', '0']] }; // no /f: Windows still stops for unsaved work
@@ -106,4 +109,4 @@ function quick(text) {
 const facts = () => [media && `Playing: ${media.title}${media.artist ? ` by ${media.artist}` : ''} (${media.playing ? 'playing' : 'paused'})`, timer() && `Timer: ${spell(left())} left${timer().label ? ` for ${timer().label}` : ''}${timer().paused ? ', paused' : ''}`, weather && `Weather in ${weather.place}: ${weather.t}°, ${weather.sky.toLowerCase()}; next days ${weather.days.slice(1, 5).map((d) => `${d.d} ${d.sky.toLowerCase()} ${d.lo}-${d.hi}° rain ${d.rain}%`).join(', ')}`, battery && `Battery: ${Math.round(battery.level * 100)}%${battery.charging ? ' charging' : ''}`].filter(Boolean).join('\n');
 const stats = () => tell('stats', { mem: Math.round((1 - os.freemem() / os.totalmem()) * 100), user: (() => { try { return os.userInfo().username; } catch { return ''; } })(), host: os.hostname() });
 const focusTo = (w) => { if (helper) helper.stdin.write(w + '\n'); }; // keep: remember the app in front. back: give it the keyboard again
-module.exports = { arrange, shot, typeInto, focusTo, init(o) { ({ tell, db, save, onTimer, onFull = onFull } = o); }, begin() { startMedia(); refreshWeather(); tray(); tell('timer', timer()); }, resend() { tell('media', media); tell('weather', weather); tell('timer', timer()); tray(); }, stop() { falls = 99; helper?.stdin.end(); }, setBattery(b) { battery = b; }, control, timerDo, tick, setPlace, refreshWeather, tray, trayAdd, trayDrop, power, quick, facts, stats, duration, spell };
+module.exports = { trayList: () => db.settings.tray || [], trayLinks, arrange, shot, typeInto, focusTo, init(o) { ({ tell, db, save, onTimer, onFull = onFull } = o); }, begin() { startMedia(); refreshWeather(); tray(); tell('timer', timer()); }, resend() { tell('media', media); tell('weather', weather); tell('timer', timer()); tray(); }, stop() { falls = 99; helper?.stdin.end(); }, setBattery(b) { battery = b; }, control, timerDo, tick, setPlace, refreshWeather, tray, trayAdd, trayDrop, power, quick, facts, stats, duration, spell };
