@@ -42,7 +42,9 @@ function match(q, list = apps) { // returns { app, sure }
   }
   return best;
 }
+const opened = new Map(), justOpened = (a) => Date.now() - (opened.get(a.name) || 0) < 25000; let lastApp = { name: '', at: 0 }; const about = (n) => { if (n) lastApp = { name: n, at: Date.now() }; };
 async function launch(a) {
+  opened.set(a.name, Date.now()); about(a.name);
   const o = a.open; if (o.test) return; if (o.url) return shell.openExternal(o.url); if (o.file) { const e = await shell.openPath(o.file); if (e) throw new Error(e); return; }
   spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), [`shell:AppsFolder\\${o.id}`], { detached: true, stdio: 'ignore' }).unref();
 }
@@ -107,6 +109,10 @@ async function plan(actions, folders, readFiles) {
       (enter || readFiles ? ask : now).push({ ...x, label: `Type “${bit.length > 70 ? bit.slice(0, 67) + '…' : bit}” in ${name || 'the app in front'}${enter ? ' and press Enter' : ''}` });
     }
     else if (a.do === 'control' && /^screenshot:(?:left|right|laptop|monitor|other|both|current)$/.test(p)) now.push({ do: 'shot', which: p.slice(11), label: 'Screenshot' });
+    else if (a.do === 'window') {
+      const w = to.toLowerCase(), side = /\b(left|right|top|bottom)_half\b/.exec(w)?.[1], where = /\bscreen:(left|right|laptop|monitor|other)\b/.exec(w)?.[1] || '', verb = /\bminimi[sz]e/.test(w) ? 'min' : side || (/\bmaximi[sz]e|\bfull/.test(w) ? 'max' : /\brestore/.test(w) ? 'restore' : where ? 'move' : ''); if (!verb) continue;
+      let m = null; if (p) { await getApps(); m = match(p); } now.push({ do: 'window', name: m?.sure ? m.app.name : p.slice(0, 60), app: m?.sure ? m.app : null, verb, where, label: { min: `Minimize ${p || 'the window'}`, max: `Make ${p || 'the window'} full screen`, restore: `Put ${p || 'the window'} back to normal size` }[verb] || `Move ${p || 'the window'}` });
+    }
     else if (a.do === 'watch') { const q = String(a.content || '').trim().slice(0, 200); if (q) now.push({ do: 'watch', q, label: `Watching for: ${q}` }); }
     else if (a.do === 'guru') { const g = itself(p); if (g) now.push({ do: 'guru', path: p, label: g[1] }); }
     else if (a.do === 'settings') { if (/^[a-z][a-z-]{1,40}$/.test(p)) now.push({ do: 'settings', path: p, label: `Open ${p.replace(/-/g, ' ')} settings` }); }
@@ -137,7 +143,8 @@ async function closeApp(n) { // asks the window to close, the same as its X, so 
 }
 async function perform(list, folders) {
   const done = [], failed = [], back = [], why = [];
-  for (const a of list) try {
+  let prev = ''; for (const a of list) try {
+    if (a.do === 'shot' || a.path === 'screenshot') await new Promise((k) => setTimeout(k, /^open/.test(prev) ? 2500 : prev === 'window' ? 500 : 0)); prev = a.do; // what he just asked for is on the screen before the picture is taken
     if (CHANGES.includes(a.do) && (!allowed(a.path, folders) || (a.to && !allowed(a.to, folders)))) throw new Error('outside');
     if (a.do === 'open_app') await launch(a.app);
     else if (a.do === 'open_url') await shell.openExternal(a.path);
@@ -147,6 +154,7 @@ async function perform(list, folders) {
     else if (a.do === 'watch') watch(a.q);
     else if (a.do === 'shot' || (a.do === 'control' && a.path === 'screenshot' && snap.away())) a.label = await snap(a.which || 'both');
     else if (a.do === 'type_text') a.label = await typeText(a);
+    else if (a.do === 'window') a.label = await arrange(a);
     else if (a.do === 'guru') await self(a.path);
     else if (a.do === 'power') setTimeout(() => life.power(a.path), 900);
     else if (a.do === 'settings') await shell.openExternal('ms-settings:' + a.path);
@@ -185,8 +193,30 @@ const SHELL = /\b(?:cmd|command (?:prompt|line)|powershell|(?:windows )?terminal
 const NOTYPE = { front: (n) => `Windows wouldn’t bring ${n} to the front, so I haven’t typed anything.`, box: (n) => `${n} is open, but no text box is selected, so I haven’t typed anything.`, secret: () => 'The cursor is in a password box, so I haven’t typed anything.', shell: () => 'I don’t type into command windows.', moved: (n) => `Another window came up while I was typing in ${n}, so I stopped partway. Check what’s there.`, notopen: (n) => (n ? `${n} didn’t open in time, so I haven’t typed anything.` : 'No app is in front, so I haven’t typed anything. Tell me which one.') };
 async function typeText(a) {
   ready(); const flags = (a.fresh ? 'n' : '') + (a.enter ? 'e' : ''), go = () => life.typeInto(a.name, a.text, flags); let r = await go();
-  if (r?.why === 'notopen' && a.app) { await launch(a.app); for (const end = Date.now() + 25000; r?.why === 'notopen' && Date.now() < end;) { await new Promise((k) => setTimeout(k, 900)); r = await go(); } }
-  if (!r || r.why) throw oops(NOTYPE[r?.why] ? NOTYPE[r.why](a.name || r.app) : 'The typing didn’t work. Try again.'); return `Typed it in ${a.name || r.app}${a.enter ? ' and pressed Enter' : ''}`;
+  if (r?.why === 'notopen' && a.app) { if (!justOpened(a.app)) await launch(a.app); for (const end = Date.now() + 25000; r?.why === 'notopen' && Date.now() < end;) { await new Promise((k) => setTimeout(k, 900)); r = await go(); } }
+  about(a.name); if (!r || r.why) throw oops(NOTYPE[r?.why] ? NOTYPE[r.why](a.name || r.app) : 'The typing didn’t work. Try again.'); return `Typed it in ${a.name || r.app}${a.enter ? ' and pressed Enter' : ''}`;
+}
+const NOMOVE = { fixed: (n) => `${n} has a fixed size, so Windows won’t let it change.`, refused: (n) => `Windows wouldn’t let me change ${n}. It may be running as administrator.`, notopen: (n) => (n ? `${n} isn’t open.` : 'No window is in front. Tell me which app.') };
+async function arrange(a) { // an app that isn't open is opened first, unless he only wants it out of the way
+  ready(); const spots = a.where ? place(a.where) : [], go = () => life.arrange(a.name, a.verb, spots, a.where === 'other'); let r = await go();
+  if (r && a.app && ((r.why === 'notopen' && a.verb !== 'min') || (r.why && justOpened(a.app)))) { // the first thing a starting app shows is often a small splash picture: wait for the real window
+    if (!justOpened(a.app)) await launch(a.app); for (const end = Date.now() + 25000; r?.why && Date.now() < end;) { await new Promise((k) => setTimeout(k, 900)); r = await go(); }
+    if (r && !r.why) { await new Promise((k) => setTimeout(k, 1500)); const again = await go(); if (again && !again.why) r = again; }
+  }
+  const n = a.name || r?.app || 'that window'; if (!r || r.why) throw oops(NOMOVE[r?.why] ? NOMOVE[r.why](r.why === 'notopen' ? a.name : n) : 'That didn’t work on this window. Try again.'); about(a.name);
+  const on = a.where ? ` on the ${{ other: 'other screen', laptop: 'laptop screen', monitor: 'monitor' }[a.where] || a.where + ' screen'}` : ''; return { max: `Made ${n} full screen${on}`, min: `Minimized ${n}`, restore: `Put ${n} back to normal size${on}`, move: `Moved ${n}${on.replace(' on ', ' to ')}` }[a.verb] || `Put ${n} on the ${a.verb} half${on.replace(' on ', ' of ')}`;
+}
+/* "make Notepad full screen", "put Word on the left half": plain window commands, done at once. Anything longer goes to Claude. */
+async function windowed(text) {
+  const t = String(text).trim().replace(/^\W*(?:(?:hey|ok|okay|michael|guru|please|now|and|(?:can|could|will) you|i want you to)\b\W*)*/i, '').replace(/[\s.!?]+$/, '').replace(/\s+(?:for me|please|now)$/i, ''); if (t.length > 90 || /\b(?:and|then|island|notch|mascot|avatar|yourself|you|volume|remind)\b|["“:]/i.test(t)) return null;
+  const X = '(.{2,40}?)', S = '(?:screen|monitor|display)', R = (s) => new RegExp(`^${s}$`, 'i').exec(t); let m, to = '';
+  if ((m = R(`(?:maximi[sz]e|enlarge|expand|full ?-?screen) ${X}`)) || (m = R(`(?:make|put|set|turn|open|get) ${X} (?:(?:in|to|into|on|as) )?(?:the )?(?:full ?-?screen|full ?-?size|maximi[sz]ed|fill the (?:whole )?screen)(?: mode)?`)) || ((m = R(`make ${X} (?:bigger|larger)`)) && !/^(?:it|this|that)$/i.test(m[1]))) to = 'maximize';
+  else if ((m = R(`minimi[sz]e ${X}`))) to = 'minimize'; else if ((m = R(`(?:restore|un-?maximi[sz]e|un-?minimi[sz]e) ${X}`)) || (m = R(`(?:put|make|set|bring) ${X} (?:back )?(?:to )?(?:its )?(?:normal|original|previous)(?: size)?`))) to = 'restore';
+  else if ((m = R(`(?:put|snap|move|place|dock) ${X} (?:(?:on|to|in|into|at) )?(?:the )?(left|right|top|bottom)[- ](?:half|side)(?: of (?:the |my )?${S})?`))) to = m[2].toLowerCase() + '_half';
+  else if ((m = R(`(?:put|move|send|bring|drag|take) ${X} (?:on|to|onto|over to) (?:the |my )?(left|right|other|second|next|laptop|big|external|hp)(?:[- ]hand)? ${S}`)) && !/^(?:it|this|that)$/i.test(m[1])) to = 'screen:' + ({ second: 'other', next: 'other', big: 'monitor', external: 'monitor', hp: 'monitor' }[m[2].toLowerCase()] || m[2].toLowerCase());
+  if (!to) return null; const n = m[1].replace(/^(?:the|my|this|that)\s+(?=\S)/i, '').replace(/\s+(?:app|window)$/i, '');
+  if (/^(?:it|this|that|window|current window|app)$/i.test(n)) return { do: 'window', path: snap.away() && Date.now() - lastApp.at < 9e5 ? lastApp.name : '', to, content: '' }; // from his phone "it" is the app he was just talking about
+  await getApps(); const a = match(n); return a?.sure ? { do: 'window', path: a.app.name, to, content: '' } : null;
 }
 /* words he spelled out exactly, in quotes or after a colon, or the message he points at: typed as they are, with no thinking in between */
 async function dictated(text, before = '') {
@@ -197,4 +227,5 @@ async function dictated(text, before = '') {
   await getApps(); const n = name.replace(/^(?:the|my)\s+/i, '').replace(/\s+app$/i, ''), m = match(n); if (!SHELL.test(n) && !m?.sure) return null;
   return { do: 'type_text', path: m?.app.name || n, content: words, to: `${open && /\b(?:notepad|word|wordpad)\b/i.test(n) ? 'new' : ''} ${enter ? 'enter' : ''}` };
 }
-module.exports = { dictated, onSnap(f, away) { snap = Object.assign(f, { away }); }, onType(f) { ready = f; }, onWatch(f) { watch = f; }, MUSIC, windows, onSelf(f) { self = f; }, oops, itself, getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };
+let place = () => [];
+module.exports = { windowed, onPlace(f) { place = f; }, dictated, onSnap(f, away) { snap = Object.assign(f, { away }); }, onType(f) { ready = f; }, onWatch(f) { watch = f; }, MUSIC, windows, onSelf(f) { self = f; }, oops, itself, getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };

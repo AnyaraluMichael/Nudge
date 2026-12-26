@@ -54,11 +54,11 @@ static class GuruMedia {
   static string Desc(IntPtr h) { try { return System.Diagnostics.Process.GetProcessById((int)Pid(h)).MainModule.FileVersionInfo.FileDescription ?? ""; } catch { return ""; } }
   static string Title(IntPtr h) { var s = new StringBuilder(300); GetWindowText(h, s, 300); return s.ToString(); }
   static bool Has(string all, string part) { return System.Text.RegularExpressions.Regex.IsMatch(all, @"(?<![\w+])" + System.Text.RegularExpressions.Regex.Escape(part) + @"(?![\w+])", System.Text.RegularExpressions.RegexOptions.IgnoreCase); }
-  static IntPtr FindApp(string want) { // the front-most window that belongs to the app
+  static IntPtr FindApp(string want, bool files = false) { // the front-most window that belongs to the app
     IntPtr best = IntPtr.Zero; int top = 0; string flat = want.Replace(" ", "").ToLowerInvariant();
     EnumWindows((h, x) => {
       int cloaked = 0; if (!IsWindowVisible(h) || (GetWindowLong(h, -20) & 0x80) != 0) return true; DwmGetWindowAttribute(h, 14, out cloaked, 4); if (cloaked != 0) return true;
-      string t = Title(h), p = Proc(h); if (t == "" || p.StartsWith("guru") || p == "explorer") return true; string d = Desc(h);
+      string t = Title(h), p = Proc(h); if (t == "" || p.StartsWith("guru")) return true; if (p == "explorer") { var k = new StringBuilder(64); GetClassName(h, k, 64); if (files && top < 3 && k.ToString() == "CabinetWClass" && (Has(want, "explorer") || Has(t, want))) { top = 3; best = h; } return true; } string d = Desc(h);
       int n = p == flat || string.Equals(d, want, StringComparison.OrdinalIgnoreCase) ? 3 : Has(d, want) ? 2 : Has(t, want) && p != "chrome" && p != "msedge" && p != "firefox" ? 1 : 0; if (n > top) { top = n; best = h; } return true;
     }, IntPtr.Zero); return best;
   }
@@ -103,11 +103,38 @@ static class GuruMedia {
       before = GetForegroundWindow(); return "";
     } finally { held = false; }
   }
+  /* ---------- the size and place of a window: the same things its own buttons and dragging do ---------- */
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int n);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hi, uint f);
+  [System.Runtime.InteropServices.DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] static extern int FrameOf(IntPtr h, int a, out Box b, int n);
+  static bool Until(Func<bool> f) { for (int i = 0; i < 30; i++) { if (f()) return true; Thread.Sleep(80); } return false; }
+  static bool Inside(Box w, Box r) { int x = (r.L + r.R) / 2, y = (r.T + r.B) / 2; return x >= w.L && x < w.R && y >= w.T && y < w.B; }
+  static bool Fit(IntPtr h, int x, int y, int w, int hi) { // the visible edge lands there, not Windows' invisible border; twice, since a new monitor can change the scale
+    for (int i = 0; i < 2; i++) { Box r, f; GetWindowRect(h, out r); if (FrameOf(h, 9, out f, 16) != 0) f = r; if (!SetWindowPos(h, IntPtr.Zero, x - (f.L - r.L), y - (f.T - r.T), w + (f.L - r.L) + (r.R - f.R), hi + (f.T - r.T) + (r.B - f.B), 0x14)) return false; Thread.Sleep(250); } return true;
+  }
+  static string Arrange(string want, string verb, string places, bool other, out string app) {
+    app = want; try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch { }
+    IntPtr h; if (want == "") { h = GetForegroundWindow(); if (h == IntPtr.Zero || Mine(h)) h = before; } else h = FindApp(want, true); if (h == IntPtr.Zero || !IsWindow(h)) return "notopen"; if (want == "") { var d = Desc(h); app = d != "" ? d : Title(h); }
+    if (verb == "min") { ShowWindowAsync(h, 6); return Until(() => IsIconic(h)) ? "" : "refused"; }
+    int style = GetWindowLong(h, -16); bool sizes = (style & 0x40000) != 0, grows = sizes || (style & 0x10000) != 0, half = verb == "left" || verb == "right" || verb == "top" || verb == "bottom", full = IsZoomed(h); if ((verb == "max" && !grows) || (half && !sizes)) return "fixed";
+    Box r; var m = new Mon(); m.Size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Mon)); if (IsIconic(h)) { ShowWindowAsync(h, 9); if (!Until(() => !IsIconic(h))) return "refused"; Thread.Sleep(200); full = IsZoomed(h); }
+    if (!GetMonitorInfo(MonitorFromWindow(h, 2), ref m)) return "refused"; Box W = m.Work; GetWindowRect(h, out r); bool go = false;
+    foreach (var p in places.Split(';')) { var n = p.Split(','); if (n.Length != 4) continue; Box b; b.L = int.Parse(n[0]); b.T = int.Parse(n[1]); b.R = b.L + int.Parse(n[2]); b.B = b.T + int.Parse(n[3]); if (other && Inside(b, m.All)) continue; W = b; go = !Inside(b, m.All); break; }
+    if ((half || go || verb == "restore") && full) { ShowWindowAsync(h, 9); if (!Until(() => !IsZoomed(h))) return "refused"; Thread.Sleep(200); GetWindowRect(h, out r); }
+    int ww = W.R - W.L, wh = W.B - W.T;
+    if (half) { bool side = verb == "left" || verb == "right"; int hw = side ? ww / 2 : ww, hh = side ? wh : wh / 2; if (!Fit(h, verb == "right" ? W.R - hw : W.L, verb == "bottom" ? W.B - hh : W.T, hw, hh)) return "refused"; }
+    else if (go) { int w = Math.Min(r.R - r.L, ww), hi = Math.Min(r.B - r.T, wh); if (!SetWindowPos(h, IntPtr.Zero, W.L + (ww - w) / 2, W.T + (wh - hi) / 2, w, hi, sizes ? 0x14u : 0x15u)) return "refused"; Thread.Sleep(300); }
+    if (verb == "max" || (verb == "move" && full)) { ShowWindowAsync(h, 3); if (!Until(() => IsZoomed(h))) return "refused"; }
+    GetWindowRect(h, out r); if ((half || go) && !Inside(W, r)) return "refused";
+    for (int i = 0; i < 8 && GetForegroundWindow() != h; i++) { keybd_event(0, 0, 0, UIntPtr.Zero); keybd_event(0, 0, 2, UIntPtr.Zero); SetForegroundWindow(h); Thread.Sleep(80); } before = h; return "";
+  }
   static readonly object oneAtATime = new object();
   static string Text64(string s) { return s == "-" ? "" : Encoding.UTF8.GetString(Convert.FromBase64String(s)); }
   static async Task Command(string line) {
     var word = line.Trim(); var q = word.Split(' ');
     if (q[0] == "shot" && q.Length == 6) { int x = int.Parse(q[2]), y = int.Parse(q[3]), wide = int.Parse(q[4]), high = int.Parse(q[5]); var th = new Thread(() => Shot(q[1], x, y, wide, high)); th.IsBackground = true; th.Start(); return; }
+    if (q[0] == "window" && q.Length == 6) { var th = new Thread(() => { lock (oneAtATime) { string app = "", why; try { why = Arrange(Text64(q[2]), q[3], q[4], q[5] == "other", out app); } catch (Exception e) { Console.Error.WriteLine("window " + e.Message); why = "failed"; } Say("{\"id\":" + S(q[1]) + ",\"why\":" + S(why) + ",\"app\":" + S(app) + "}"); } }); th.IsBackground = true; th.Start(); return; }
     if (q[0] == "type" && q.Length == 5) { var th = new Thread(() => { lock (oneAtATime) { string app = "", why; try { why = TypeInto(Text64(q[2]), Text64(q[3]), q[4], out app); } catch (Exception e) { Console.Error.WriteLine("type " + e.Message); why = "failed"; } Say("{\"id\":" + S(q[1]) + ",\"why\":" + S(why) + ",\"app\":" + S(app) + "}"); } }); th.IsBackground = true; th.Start(); return; }
     if (word == "keep") { Keep(); held = true; return; } if (word == "back") { Back(); return; }
     var s = now; if (s == null) return; var a = line.Trim().Split(' ');

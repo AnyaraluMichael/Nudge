@@ -56,5 +56,10 @@ function wanted(text, { away, again } = {}) {
 /* from your phone you can't see the laptop, so anything about how it is getting on means looking */
 const STATE = /\b(?:install(?:ing|ation|ed|er|s)?|download(?:ing|ed|s)?|updat(?:e|es|ing)|upload(?:ing|ed)?|render(?:ing)?|export(?:ing)?|copying|progress|percent|state of|status|going on|happening|finished|done yet|still (?:running|going)|stuck|loading)\b/i;
 const away = (t) => STATE.test(t) && !/\bremind\b/i.test(t);
+/* where a window can go on the screen he names, in real pixels */
+function places(which) {
+  const l = sorted(), px = (d) => (process.platform === 'win32' ? screen.dipToScreenRect(null, d.workArea) : d.workArea); if (l.length < 2) throw Object.assign(new Error('one screen'), { say: 'Only one screen is connected right now.' });
+  if (which === 'other') return l.map(px); const p = pick(which); if (p.length > 1) throw Object.assign(new Error('which'), { say: 'Windows doesn’t tell me which screen is the laptop. Say left or right instead.' }); return p.map(px);
+}
 const order = () => sorted().map(nameOf);
-module.exports = { wants, order, named, wanted, shots, look, away };
+module.exports = { places, wants, order, named, wanted, shots, look, away };
