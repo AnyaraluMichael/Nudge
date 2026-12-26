@@ -301,7 +301,7 @@ function onThought(x) {
 }
 /* ---------- connecting Claude ---------- */
 const linkBusy = (on, msg = '') => { $('lGo').disabled = $('lPlan').disabled = on; $('lMsg').textContent = msg; $('lCode').hidden = on || !/isn’t on this laptop/.test(msg); $('lSign').hidden = on || !/not signed in/.test(msg); layout(); };
-function setLink(v) { $('link').classList.remove('tune'); $('lHead').textContent = 'Connect Claude'; linking = v; open = false; $('lKey').value = ''; linkBusy(false); draw(); if (v) $('lPlan').focus({ preventScroll: true }); }
+function setLink(v) { $('link').classList.remove('tune', 'phone'); $('lHead').textContent = 'Connect Claude'; linking = v; open = false; $('lKey').value = ''; linkBusy(false); draw(); if (v) $('lPlan').focus({ preventScroll: true }); }
 $('lForm').onsubmit = (e) => { e.preventDefault(); $('lGo').click(); }; $('lClose').onclick = () => setLink(false); $('lGet').onclick = () => nudge.send('getKey'); $('lSign').onclick = () => nudge.send('signIn'); $('lCode').onclick = () => nudge.send('getCode');
 $('lPlan').onclick = () => { linkBusy(true, 'Checking with Claude Code'); nudge.send('usePlan'); };
 $('lGo').onclick = () => { const k = $('lKey').value.trim(); if (!k) return $('lKey').focus(); linkBusy(true, 'Checking with Claude'); nudge.send('connect', k); };
@@ -312,6 +312,14 @@ function onSpotify(x) {
   if (x.open) { setLink(true); $('link').classList.add('tune'); $('lHead').textContent = 'Connect Spotify'; $('tUri').textContent = x.uri; $('tId').value = x.id || ''; tuneBusy(false); $('tId').focus({ preventScroll: true }); return; }
   if (x.err) return tuneBusy(false, x.err); setLink(false); showHeard('Spotify is connected', '', false, false, `Try “${S.settings.wake ? S.settings.call + ', ' : ''}play Bryant Barnes”.`); glad(); pop();
 }
+/* ---------- connecting your phone ---------- */
+const phBusy = (b, msg = '') => { $('phGo').disabled = b; $('phGo').textContent = b ? 'Checking' : 'Connect'; $('phMsg').textContent = msg; layout(); };
+function onPhone(x) {
+  if (x.open) { setLink(true); $('link').classList.add('phone'); $('ph').classList.remove('two'); $('lHead').textContent = 'Connect your phone'; $('phTok').value = ''; phBusy(false); $('phTok').focus({ preventScroll: true }); return; }
+  if (x.err) return phBusy(false, x.err); if (x.done) { setLink(false); showHeard('Your phone is connected', '', false, false, 'Message me there any time this laptop is on.'); glad(); pop(); return; }
+  if (!linking) return; $('phTok').value = ''; $('phBot').textContent = '@' + x.bot; $('phCode').textContent = x.code.slice(0, 3) + ' ' + x.code.slice(3); $('ph').classList.add('two'); phBusy(false);
+}
+$('phPage').onclick = () => nudge.send('phonePage'); $('phForm').onsubmit = (e) => { e.preventDefault(); const v = $('phTok').value.trim(); if (!v) return $('phTok').focus(); phBusy(true); nudge.send('phone', v); };
 $('tPage').onclick = () => nudge.send('spotifyPage'); $('tCopy').onclick = () => { nudge.send('spotifyCopy'); $('tCopy').textContent = 'Copied'; setTimeout(() => { $('tCopy').textContent = 'Copy the address'; }, 1600); };
 $('tForm').onsubmit = (e) => { e.preventDefault(); const v = $('tId').value.trim(); if (!v) return $('tId').focus(); tuneBusy(true, 'Press Agree on the page that just opened.'); nudge.send('spotify', v); };
 /* ---------- news from a longer job: never cuts you off while you're speaking ---------- */
@@ -346,6 +354,7 @@ nudge.on((type, x) => {
   if (type === 'job') { if (!x || x.text !== 'Waiting for your yes') asked = null; if (!x) news = news.filter(([t]) => t !== 'ask'); if (!x && heard?.ask && heard.job) { heard = null; draw(); } deck.job(x); return; }
   if (type === 'ask' || type === 'finished') return jobNews(type, x);
   if (type === 'spotify') return onSpotify(x);
+  if (type === 'phone') return onPhone(x);
   if (deck.on(type, x)) return;
   if (type === 'avatar') setOut(x.v === 'out', x.quick);
   else if (type === 'obeyed') { release(); voice = null; heard = null; clearTimeout(heardT); nudge.send('voice', 'idle'); draw(); }

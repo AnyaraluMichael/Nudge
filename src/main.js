@@ -1,6 +1,6 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, globalShortcut, dialog, powerMonitor, utilityProcess, safeStorage, shell, session } = require('electron');
+const { powerSaveBlocker, app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, globalShortcut, dialog, powerMonitor, utilityProcess, safeStorage, shell, session } = require('electron');
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), os = require('os'), pulse = require('./pulse');
-const { nextOccurrence, clearCut } = require('./parse'), brain = require('./brain'), hands = require('./hands'), life = require('./life'), spotify = require('./spotify'), eyes = require('./eyes'), avatar = require('./avatar'), { words } = require('./avatar-words');
+const { nextOccurrence, clearCut, parseMany } = require('./parse'), brain = require('./brain'), hands = require('./hands'), life = require('./life'), spotify = require('./spotify'), eyes = require('./eyes'), phone = require('./phone'), { AsyncLocalStorage } = require('async_hooks'), avatar = require('./avatar'), { words } = require('./avatar-words');
 const WIN_W = 760, WIN_H = 580, TOP = 12, MIN = 6e4;
 const KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Control+Alt+R', 'F9'], LIST_KEY = 'Control+Alt+N', TYPE_KEYS = ['Control+Alt+T', 'Control+Alt+Y', 'Control+Shift+Y', 'F8'], pretty = (k) => k.replace('Control', 'Ctrl').replace(/\+/g, ' + ');
 const PHRASES = [{ id: 'hey-michael', say: 'Hey Michael' }, { id: 'michael', say: 'Michael' }, { id: 'hey-guru', say: 'Hey Guru' }], phrase = () => PHRASES.find((p) => p.id === db.settings.phrase) || PHRASES[0];
@@ -26,14 +26,15 @@ function save() {
 }
 const linked = () => (db.settings.via === 'plan' ? 'plan' : brain.hasKey() ? 'key' : '');
 const state = () => ({ tasks: db.tasks, settings: { ...db.settings, color: COLORS[db.settings.color] || COLORS.Marigold, call: phrase().say, key: keyOk ? pretty(db.settings.key) : '' }, photo, brain: linked() });
-const tell = (type, x) => win && !win.isDestroyed() && win.webContents.send('nudge', type, x);
+const from = new AsyncLocalStorage(); // set while something you sent from your phone is being answered: his words go there, not to the island
+const tell = (type, x) => (from.getStore()?.(type, x) ? undefined : win && !win.isDestroyed() && win.webContents.send('nudge', type, x));
 const commit = () => { save(); tell('state', state()); trayTip(); };
 
 /* ---------- reminders ---------- */
 let mics = [], micNow = '', micProblem = '', talking = false, keyOk = false, thought = 0, waiting = null;
 const FILL = "(?:[\\s,.!]+(?:please|guru|nudge|thanks|thank you|yes|do it|do that|go ahead|go on|that'?s fine|sure|okay|no|don'?t|leave it|cancel|it))*\\W*$";
 const YES = new RegExp(`^\\W*(?:yes|yeah|yep|yup|sure|okay|ok|do it|do that|go ahead|go on|please do|confirm)${FILL}`, 'i'), NO = new RegExp(`^\\W*(?:no|nope|don'?t|cancel|stop|leave it|never ?mind)${FILL}`, 'i');
-const hold = (list) => { if (!list?.length) return null; waiting = { list, at: Date.now() }; return list.map((a) => a.label); };
+const hold = (list) => { if (!list?.length) return null; waiting = { list, at: Date.now(), phone: !!from.getStore(), ref: crypto.randomUUID().slice(0, 8) }; return list.map((a) => a.label); };
 const reach = () => [...hands.standard(), ...db.settings.extra.filter((d) => fs.existsSync(d))];
 function tick() {
   if (talking) return; // never ring over your own voice
@@ -42,7 +43,7 @@ function tick() {
   for (const t of db.tasks) {
     if (t.ringing) { if (now - t.lastRing >= 5 * MIN) { t.lastRing = now; again = true; } continue; }
     const at = t.snooze || t.due || (db.settings.nag ? Math.max(t.touched + db.settings.nag * MIN, 0) : null);
-    if (at && at <= now) { Object.assign(t, { ringing: true, ringAt: at, lastRing: now }); fresh = true; }
+    if (at && at <= now) { Object.assign(t, { ringing: true, ringAt: at, lastRing: now }); fresh = true; if (db.settings.phoneRing !== false && phone.linked() && (locked || powerMonitor.getSystemIdleTime() > 180)) phone.send(`⏰ ${t.title}`); }
   }
   if (fresh || again) { save(); show(); tell('ring', state()); trayTip(); }
 }
@@ -71,8 +72,11 @@ const on = {
     text = String(text).replace(/^\W*(?:(?:hey|hi|okay|ok)\W+)?(?:michael|guru)\s*[,.!:]+\s*(?=\w)/i, ''); // “Michael, …” after the shortcut
     if (HUSH.test(text) || LOUD.test(text) || (db.settings.quiet && /^\W*unmute\W*$/i.test(text))) { const v = HUSH.test(text), was = !!db.settings.quiet; hush(v); return tell('thought', { reply: v ? `Muted. No microphone and no sounds. ${typeOk ? pretty(db.settings.typeKey) + ' to type' : 'Click me'}, or type “unmute”.` : was ? `I’m back. ${db.settings.wake ? `Say “${phrase().say}” any time.` : 'Press the shortcut to talk.'}` : 'I wasn’t muted.', changes: [], brief: true }); }
     if (job && !waiting && STOP.test(text)) { stopJob(); return tell('thought', { reply: 'Okay, I’ve stopped.', changes: [], brief: true }); }
+    const link = !from.getStore() && /^\W*(?:(?:can|could) you |please |i want to |let['’]?s )*(?:connect|link|pair|set ?up)(?: (?:to|with))? (?:my |the )?(phone|telegram|spotify)\b.{0,12}$/i.exec(text);
+    if (link) { if (/spotify/i.test(link[1])) return tune(); if (phone.linked()) return tell('thought', { reply: `Your phone is already connected, through @${phone.bot()}.`, changes: [], brief: true }); return linkPhone(); }
+    if (watching && /^\W*(?:please )?(?:stop|cancel|quit)(?: (?:watching|checking|looking|it|that|the watch))?\W*$/i.test(text) && !waiting) { stopWatch(); return tell('thought', { reply: 'Okay, I’ve stopped watching.', changes: [], brief: true }); }
     const id = ++thought, mine = () => id === thought;
-    if (waiting && Date.now() - waiting.at < (waiting.job ? 6e5 : 9e4)) { if (NO.test(text)) { on.no(); return tell('thought', { reply: 'Okay, I’ve left it alone.', changes: [] }); } if (YES.test(text)) return on.yes(); } if (!waiting?.job) waiting = null;
+    if (waiting && waiting.phone === !!from.getStore() && Date.now() - waiting.at < (waiting.job ? 6e5 : 9e4)) { if (NO.test(text)) { on.no(); return tell('thought', { reply: 'Okay, I’ve left it alone.', changes: [] }); } if (YES.test(text)) return on.yes(); } if (!waiting?.job && waiting?.phone === !!from.getStore()) waiting = null;
     const w = words(text, avatar.isOut()); if (w?.guru) { brain.cool(); tell('obeyed'); try { guruDo(w.guru); } catch (e) { cant(e.say); } return; } if (w) { brain.cool(); tell('obeyed'); if (w.do === 'other') try { return guruDo('mascot:next_screen'); } catch (e) { return cant(e.say); } return avatar.act(w.do === 'out' && avatar.isOut() ? { do: 'drop' } : w); }
     const l = life.quick(text);
     if (l) { brain.cool(); if (l.power) return tell('thought', { reply: 'Save anything you’re working on first.', changes: [], ask: hold([{ do: 'power', path: l.power, label: l.label }]) }); if (l.show) return tell('show', l); return tell('thought', { reply: l.reply || '', changes: [], did: l.did, brief: true, timer: l.timer }); }
@@ -83,9 +87,9 @@ const on = {
     if (!q && clearCut(text)) { brain.cool(); return tell('thought', { local: true }); } // a plain reminder needs no thinking
     if (!linked()) return tell('thought', q ? { reply: `I couldn’t find ${q.miss} on this laptop.`, changes: [] } : { local: true });
     const folders = db.settings.files ? reach() : [];
-    const see = async () => { if (db.settings.eyes === false) throw Object.assign(new Error('eyes off'), { kind: 'user', say: 'You’ve told me not to look at your screen. Right-click me to allow it.' }); tell('looking'); return eyes.look(text); };
-    let out; try { const image = linked() && eyes.wants(text) ? await see() : null; out = await consult(text, folders, image ? { image } : {}); if (!image && mine() && peeks(out)) out = await consult(text, folders, { image: await see() }); } catch (e) { if (!mine()) return; console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
-    if (!mine()) return; const todo = await hands.plan(out.actions, folders, out.looked), quiet = !out.more && todo.now.length > 0 && todo.now.every((a) => a.do === 'guru') && !out.changes.length && !todo.ask.length && !todo.no.length && !out.reply; if (quiet) tell('obeyed'); const did = todo.now.length ? await hands.perform(todo.now, folders) : { done: [], failed: [], why: [] }; if (quiet) return did.why.length || did.failed.length ? cant([...did.why, ...did.failed.map((x) => `I couldn’t do this: ${x}.`)].join(' ')) : undefined; // otherwise he can see it happen
+    const see = async () => { if (db.settings.eyes === false) throw Object.assign(new Error('eyes off'), { kind: 'user', say: 'You’ve told me not to look at your screen. Right-click me to allow it.' }); tell('looking'); return peek(text); };
+    let out; try { const image = linked() && (eyes.wants(text) || (from.getStore() && eyes.away(text))) ? await see() : null; out = await consult(text, folders, image ? { image } : {}); if (!image && mine() && peeks(out)) out = await consult(text, folders, { image: await see() }); } catch (e) { if (!mine()) return; console.error('claude', e.message); return tell('thought', { error: brain.explain(e) }); }
+    if (!mine()) return; const todo = await planned(out.actions, folders, out.looked), quiet = !out.more && todo.now.length > 0 && todo.now.every((a) => a.do === 'guru') && !out.changes.length && !todo.ask.length && !todo.no.length && !out.reply; if (quiet) tell('obeyed'); const did = todo.now.length ? await hands.perform(todo.now, folders) : { done: [], failed: [], why: [] }; if (quiet) return did.why.length || did.failed.length ? cant([...did.why, ...did.failed.map((x) => `I couldn’t do this: ${x}.`)].join(' ')) : undefined; // otherwise he can see it happen
     const before = JSON.stringify(db.tasks), shown = change(out.changes); if (shown.length) { undo = before; commit(); }
     if (out.more) return runJob(text, folders, out, todo, did, shown);
     tell('thought', { reply: [did.why.length || did.failed.length ? '' : out.reply, ...todo.no, ...did.why, ...did.failed.map((x) => `I couldn’t do this: ${x}.`)].filter(Boolean).join(' '), changes: shown, did: did.done, ask: hold(todo.ask) });
@@ -98,6 +102,7 @@ const on = {
   },
   no() { const w = waiting; waiting = null; w?.job?.answer?.(false); },
   stopJob() { stopJob(); },
+  async phone(token) { tell('phone', await phone.connect(token)); }, phonePage() { shell.openExternal('https://t.me/BotFather'); },
   spotifyPage() { shell.openExternal('https://developer.spotify.com/dashboard/create'); }, spotifyCopy() { require('electron').clipboard.writeText(spotify.REDIRECT); },
   async spotify(id) { const err = await spotify.connect(id); if (!err) { show(); win.focus(); } tell('spotify', { err, done: !err }); },
   stopThinking() { thought++; brain.cancel(); talking = false; },
@@ -205,8 +210,53 @@ function change(list) {
     }
     return shown;
 }
+/* ---------- from your phone ---------- */
+let locked = false, watching = null;
+const peek = (text) => { if (locked) throw hands.oops('The laptop is locked, so I can’t see its screen. Everything else still works.'); return eyes.look(text, !!from.getStore()); };
+const planned = async (list, folders, looked) => { const t = await hands.plan(list, folders, looked); if (!from.getStore()) return t; const ok = t.ask.filter((a) => a.do === 'power'); if (ok.length < t.ask.length) t.no.push('That needs your yes at the laptop, so I’ve left it.'); t.ask = ok; return t; };
+const clock = (t) => new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const inText = (x) => [x.reply, ...(x.did || []).map((d) => `✓ ${d}`), ...(x.changes || []).map((c) => `✓ ${{ add: 'Added', update: 'Changed', done: 'Done', delete: 'Removed' }[c.action] || 'Saved'}: ${c.title}${c.due ? `, ${clock(c.due)}` : ''}`)].filter(Boolean).join('\n');
+const myList = () => (db.tasks.length ? db.tasks.slice(0, 30).map((t) => `• ${t.title}${t.snooze || t.due ? `, ${clock(t.snooze || t.due)}` : ''}`).join('\n') : 'Your list is empty.');
+async function fromPhone(text, ref) { // the next message waits for this one's answer, but never for a whole job
+  let free; const started = new Promise((r) => { free = r; }); return Promise.race([started, answer(text, ref, free)]);
+}
+async function answer(text, ref, free) {
+  if (ref && waiting?.ref !== ref) return phone.send('That one has expired. Ask me again.');
+  let said = 0, okay = false; const say = (t, b) => { if (t) { said++; phone.send(t, b); } }, dots = setInterval(phone.typing, 4500); phone.typing();
+  const hear = (type, x) => {
+    if (type === 'thought') { if (x.local) { const l = parseMany(text); if (!l.length) say('I didn’t get that. Try saying it another way.'); else { on.addMany(l); say(l.map((p) => `✓ Added: ${p.title}${p.due ? `, ${clock(p.due)}` : ''}`).join('\n')); } } else if (x.error) say(x.error); else if (x.ask) say(`${x.reply ? x.reply + '\n\n' : ''}Shall I?\n${x.ask.map((a) => `• ${a}`).join('\n')}`, [['Yes', 'yes:' + waiting?.ref], ['No', 'no:' + waiting?.ref]]); else say(inText(x) || 'Done.'); return true; }
+    if (type === 'ask') { say(`Shall I?\n${x.ask.map((a) => `• ${a}`).join('\n')}`, [['Yes', 'yes:' + waiting?.ref], ['No', 'no:' + waiting?.ref]]); return true; }
+    if (type === 'finished') { say(inText(x) || 'Done.'); return true; } if (type === 'note') { say(x.filter(Boolean).join('. ')); return true; } if (type === 'show') { say(x.show === 'list' || !x.show ? myList() : x.reply || myList()); return true; }
+    if (type === 'job') { if (x && x.n === 1) say(`On it: ${x.text}.`); if (x) free(); return !!x; } if (type === 'obeyed') { okay = true; return true; } return type === 'looking';
+  };
+  try {
+    await from.run(hear, async () => {
+      if (/^\W*(?:(?:can|could) you )?(?:please )?(?:send|show|take|get|give)(?: me)?(?: a| the| my)? ?(?:new )?(?:screen ?shots?|pictures?|photos?|screens?|image)\b/i.test(text) || /^\W*screen ?shot\W*$/i.test(text)) { if (db.settings.eyes === false) return say('You’ve told me not to look at your screen. You can allow it from my menu on the laptop.'); const l = await peek(text); said++; for (const p of l) if (!(await phone.photo(p))) say('The picture wouldn’t send. Try again.'); return; }
+      if (/^\W*(?:what(?:['’]s| is) on )?(?:show |read )?(?:me )?my (?:list|reminders|tasks|to.?dos?)(?: today)?\W*$/i.test(text)) return say(myList());
+      await on.think(text); await new Promise((r) => setTimeout(r, 200)); if (!said && okay) say('Done.');
+    });
+  } catch (e) { say(e.say || 'Something went wrong on the laptop. Try again.'); console.error('from phone', e.message); } finally { clearInterval(dots); }
+}
+/* "tell me when it's done": he looks every few minutes. An unchanged screen costs nothing; the quick model checks, and the smarter one confirms before he speaks up. */
+const WATCH = 4 * 36e5; const EVERY = () => (process.env.GURU_TEST_WATCH ? 900 : watching?.n < 12 ? 2.5 * 6e4 : 5 * 6e4);
+function stopWatch() { if (!watching) return; clearTimeout(watching.t); if (watching.awake != null) powerSaveBlocker.stop(watching.awake); watching = null; }
+function news(text) { if (phone.linked()) phone.send(text); show(); from.exit(() => tell('note', ['You asked me to watch', text])); }
+function startWatch(what) { from.exit(() => { stopWatch(); watching = { what, n: 0, until: Date.now() + WATCH, last: '', blind: false, awake: powerSaveBlocker.start('prevent-display-sleep') }; watching.t = setTimeout(checkWatch, process.env.GURU_TEST_WATCH ? 900 : 6e4); }); }
+async function checkWatch() {
+  const w = watching; if (!w) return; const again = () => { if (watching === w) w.t = setTimeout(checkWatch, EVERY()); };
+  if (Date.now() > w.until) { stopWatch(); return news(`I watched for 4 hours and didn’t see it: ${w.what}. I’ve stopped now.`); } if (job) return again(); w.n++;
+  if (locked) { if (!w.blind) { w.blind = true; news('The laptop is locked, so I can’t see the screen. I’ll carry on when it’s unlocked.'); } return again(); } w.blind = false;
+  if (db.settings.eyes === false) return stopWatch();
+  try {
+    const image = await eyes.look('', true), same = image.join() === w.last; w.last = image.join(); if (same && w.n > 1) return again();
+    const look = (depth) => consult(`Tell me when this happens: ${w.what}`, [], { image, depth, job: `He asked for this earlier and is not at the laptop. This is automatic check ${w.n}: look at the attached screens. Set more to true with an empty reply if it has not clearly happened yet. Set more to false only if the screen clearly shows it happened, or that it failed or is stuck on a question he must answer, and say which in one short sentence. Return no actions and no changes.` });
+    let out = await look('haiku'); if (watching !== w) return; if (!out.more && out.reply) { out = await look(null); if (watching !== w) return; if (!out.more && out.reply) { stopWatch(); return news(out.reply); } }
+  } catch (e) { console.error('watch', e.message); }
+  again();
+}
+function linkPhone() { show(); win.focus(); tell('phone', { open: true }); }
 const peeks = (o) => o.actions.some((a) => a.do === 'see_screen');
-const consult = async (text, folders, more = {}) => { const list = await hands.getApps(); return brain.think(text, db.tasks, db.settings.depth, linked(), { apps: list.map((a) => a.name).slice(0, 400), now: [life.facts(), guruFacts(), `Spotify: ${spotify.linked() ? 'connected, you can play and queue' : 'not connected, only search works'}`].filter(Boolean).join('\n'), folders, files: linked() === 'plan' ? await hands.index(folders) : [], ...more }); };
+const consult = async (text, folders, more = {}) => { const list = await hands.getApps(); return brain.think(text, db.tasks, more.depth || db.settings.depth, linked(), { apps: list.map((a) => a.name).slice(0, 400), now: [life.facts(), guruFacts(), `Spotify: ${spotify.linked() ? 'connected, you can play and queue' : 'not connected, only search works'}`, from.getStore() ? `This message came from his phone. He is away from the laptop.${locked ? ' The laptop is locked, so its screen can’t be seen.' : ''}` : ''].filter(Boolean).join('\n'), folders, files: linked() === 'plan' ? await hands.index(folders) : [], ...more }); };
 
 /* ---------- a longer job: told once, worked through step by step while you get on with something else ---------- */
 const HUSH = /^\W*(?:please )?(?:(?:be |go |stay |turn on |switch on )?quiet(?: mode)?(?: on)?|mute (?:yourself|guru|michael)|stop listening)(?: please| now)?\W*$/i, LOUD = /^\W*(?:please )?(?:unmute (?:yourself|guru|michael)|(?:turn off|switch off|stop) quiet(?: mode)?|quiet(?: mode)? off|(?:start listening|listen)(?: to me)?(?: again)?)(?: please| now)?\W*$/i;
@@ -227,9 +277,9 @@ async function runJob(text, folders, out, todo, did, shown) {
       me.log.push(`Step ${me.n}${out.reply ? ` (${label(out)})` : ''}: ${r.join('; ') || 'nothing was done'}`); if (!out.more) { end = out.reply; break; }
       if (me.n >= STEPS || Date.now() - me.t0 > LONGEST) { short = true; end = 'I stopped there because it was taking too long.'; break; }
       if (did.done.some((x) => /^(?:Open|Close|Run|Show)/.test(x))) await new Promise((k) => setTimeout(k, 2200)); const w = await hands.windows(); if (me.over) return; me.n++;
-      const image = peeks(out) && db.settings.eyes !== false ? await eyes.look(text).catch(() => null) : null; if (peeks(out) && !image) me.log.push('His screen could not be seen, go on without it.');
+      const image = peeks(out) && db.settings.eyes !== false ? await peek(text).catch(() => null) : null; if (peeks(out) && !image) me.log.push('His screen could not be seen, go on without it.');
       out = await consult(text, folders, { ...(image ? { image } : {}), job: me.log.join('\n') + (w.length ? `\nWindows open now:\n${w.join('\n')}` : '') }); if (me.over) return; me.looked = me.looked || out.looked; if (out.more) show(out);
-      todo = await hands.plan(out.actions, folders, me.looked); did = todo.now.length ? await hands.perform(todo.now, folders) : { done: [], failed: [], why: [] }; if (me.over) return;
+      todo = await planned(out.actions, folders, me.looked); did = todo.now.length ? await hands.perform(todo.now, folders) : { done: [], failed: [], why: [] }; if (me.over) return;
       const before = JSON.stringify(db.tasks); shown = change(out.changes); if (shown.length) { if (!me.shown.length) undo = before; me.shown.push(...shown); commit(); }
       if (!out.more && !out.actions.length && !shown.length) { end = out.reply; break; }
     }
@@ -321,6 +371,8 @@ const menu = () => {
     ...(micProblem ? [{ label: micProblem, click: () => on.micSettings() }] : []),
     { label: `Wake phrase: ${phrase().say}`, submenu: [...PHRASES.map((p) => ({ label: p.id === 'michael' ? 'Just “Michael”, wakes when anyone says it' : `“${p.say}”`, type: 'radio', checked: phrase().id === p.id, click: () => { s.phrase = p.id; const c = waker; waker = null; c?.kill(); commit(); } })), { type: 'separator' }, ...[['Listening', true, false], ['Listening, extra sensitive', true, true], ['Off', false, false]].map(([label, w, k]) => ({ label, type: 'radio', checked: s.wake === w && (!w || !!s.keen === k), click: () => { if (s.quiet) hush(false); s.wake = w; s.keen = k; const c = waker; waker = null; c?.kill(); commit(); hearing(); } }))] },
     linked() ? { label: 'Claude', submenu: [{ label: linked() === 'plan' ? 'Using your Claude plan' : 'Using your API key', enabled: false }, { label: 'Change…', click: link }, { type: 'separator' }, ...[['Quick (Haiku)', 'haiku'], ['Smart, quick for easy things (Sonnet)', 'sonnet'], ['Deepest, slower (Opus)', 'opus']].map(([label, d]) => ({ label, type: 'radio', checked: s.depth === d, click: () => { s.depth = d; commit(); } })), { type: 'separator' }, { label: 'Disconnect Claude', click: () => { brain.forget(); s.via = null; commit(); } }] } : { label: 'Connect Claude…', click: link },
+    phone.linked() ? { label: 'My phone', submenu: [{ label: `Connected through @${phone.bot()}`, enabled: false }, { label: 'Send reminders there when I’m away', type: 'checkbox', checked: s.phoneRing !== false, click: () => { s.phoneRing = s.phoneRing === false; commit(); } }, { label: 'Disconnect my phone', click: () => phone.forget() }] } : { label: 'Connect my phone…', click: () => linkPhone() },
+    ...(watching ? [{ label: `Stop watching: ${watching.what.slice(0, 40)}`, click: () => stopWatch() }] : []),
     spotify.linked() ? { label: 'Spotify', submenu: [{ label: 'Connected', enabled: false }, { label: 'Sign in again…', click: () => tune() }, { label: 'Disconnect Spotify', click: () => spotify.forget() }] } : { label: 'Connect Spotify…', click: () => tune() },
     { label: 'Files', submenu: [{ label: 'Let Guru use my files', type: 'checkbox', checked: s.files, click: () => { s.files = !s.files; commit(); } }, { type: 'separator' }, ...hands.standard().map((d) => ({ label: path.basename(d), enabled: false })), ...s.extra.map((d) => ({ label: d, submenu: [{ label: 'Stop using this folder', click: () => { s.extra = s.extra.filter((x) => x !== d); commit(); } }] })), { type: 'separator' }, { label: 'Add a folder…', click: addFolder }] },
     { type: 'separator' },
@@ -385,8 +437,9 @@ app.whenReady().then(() => {
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'tray.png'))); trayTip();
   tray.on('click', () => summon(true)); tray.on('right-click', () => tray.popUpContextMenu(menu()));
   for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => setTimeout(() => { place(true); avatar.screens(); }, 300));
-  powerMonitor.on('unlock-screen', () => { keys(); tell('rearm'); });
-  powerMonitor.on('resume', () => { keys(); place(true); tick(); tell('rearm'); life.refreshWeather(); });
+  powerMonitor.on('lock-screen', () => { locked = true; }); powerMonitor.on('unlock-screen', () => { locked = false; keys(); tell('rearm'); });
+  phone.init({ message: fromPhone, code: (c) => tell('phone', { bot: phone.bot(), code: c }), paired: () => { show(); tell('phone', { done: true }); }, lost: () => { phone.forget(); show(); tell('note', ['Your phone is disconnected', 'Telegram stopped accepting the bot. Right-click me and choose Connect my phone.']); } }); phone.start(); hands.onWatch(startWatch);
+  powerMonitor.on('resume', () => { phone.again(); keys(); place(true); tick(); tell('rearm'); life.refreshWeather(); });
   setTimeout(life.begin, 1200); app.on('will-quit', () => life.stop());
   setTimeout(updates, 15000); setInterval(updates, 4 * 36e5); setTimeout(() => { hands.getApps().catch(() => {}); if (linked() === 'plan' && db.settings.files) hands.index(reach()); ears().postMessage({ type: db.settings.wake ? 'ready' : 'idle' }); }, 4000); setInterval(tick, 1000); poll();
 });

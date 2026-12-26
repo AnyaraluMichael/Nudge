@@ -20,9 +20,9 @@ const SCHEMA = { type: 'object', additionalProperties: false, required: ['reply'
     days: { type: 'array', items: { type: 'integer' }, description: 'For weekly repeats: 0 Sunday to 6 Saturday. Otherwise empty' },
   } } },
   actions: { type: 'array', description: 'Things to do on the laptop', items: { type: 'object', additionalProperties: false, required: ['do', 'path', 'to', 'content'], properties: {
-    do: S('', { enum: ['open_app', 'open_file', 'show_in_folder', 'open_url', 'control', 'guru', 'music', 'see_screen', 'close_app', 'settings', 'move', 'copy', 'make_folder', 'write_file', 'recycle'] }),
-    path: S('open_app: the app name from the list. open_url: a full https address. control: mute, volume_up, volume_down, play_pause, next_track, previous_track, brightness:0-100, dark_mode, light_mode, screenshot, show_desktop, restore_windows, lock, sleep, restart, shut_down, timer:SECONDS:label to start a countdown, timer:cancel, timer:pause or timer:resume. guru: one of the commands listed in your instructions, such as island:next_screen. music: play, queue or search. see_screen: empty, you are then shown his screen. close_app: the app name. settings: the ms-settings page name. Otherwise a full file or folder path'),
-    to: S('move and copy: the full new path including the file name. music: track, artist, album, playlist, or "" if unsure. Otherwise ""'), content: S('write_file: the text. music: what to look for, song and artist only. Otherwise ""') } } } } };
+    do: S('', { enum: ['open_app', 'open_file', 'show_in_folder', 'open_url', 'control', 'guru', 'music', 'see_screen', 'watch', 'close_app', 'settings', 'move', 'copy', 'make_folder', 'write_file', 'recycle'] }),
+    path: S('open_app: the app name from the list. open_url: a full https address. control: mute, volume_up, volume_down, play_pause, next_track, previous_track, brightness:0-100, dark_mode, light_mode, screenshot, show_desktop, restore_windows, lock, sleep, restart, shut_down, timer:SECONDS:label to start a countdown, timer:cancel, timer:pause or timer:resume. guru: one of the commands listed in your instructions, such as island:next_screen. music: play, queue or search. see_screen: empty, you are then shown his screen. watch: empty. close_app: the app name. settings: the ms-settings page name. Otherwise a full file or folder path'),
+    to: S('move and copy: the full new path including the file name. music: track, artist, album, playlist, or "" if unsure. Otherwise ""'), content: S('write_file: the text. music: what to look for, song and artist only. watch: what to wait for, like "the Figma installation finishes". Otherwise ""') } } } } };
 const pad = (n) => String(n).padStart(2, '0');
 const local = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const RULES = `You are Guru, the assistant that lives on Michael's Windows laptop, as an island at the top of the screen and as a small mascot of him who can step out and walk around. He speaks or types to you. Speech reaches you as a transcript that often contains misheard words, and typing can be short or have typos, so read it for what he most likely meant. Your job is to get what he says done.
@@ -41,6 +41,12 @@ His screen
 - When pictures of his screen are attached, he asked you to look. Answer about what is there: name the thing, then what it means or what to do, in plain words and under sixty words unless he wants more. The black bar at the top and the small pixel character with a black bubble are Guru itself: ignore them unless he asks about them. Never repeat passwords, codes or card numbers you see.
 - If nothing is attached but the request can only be answered by looking ("what does this mean", "which button do I press"), return the single action see_screen with more true. Never say you can't see his screen.
 - You can also use see_screen in the middle of a job, to check that something worked.
+
+Watching for something
+- "Tell me when it's done", "let me know when the download finishes": use watch, with what to wait for in content. Guru then checks the screen every few minutes by himself and tells him. Use it only for something that shows on the laptop screen. For a time of day use a reminder.
+
+His phone
+- "Right now" says when a message came from his phone. Then he is not at the laptop and sees only your words, so describe what matters, and use see_screen for anything about how the laptop or something on it is getting on. Keep it to a short text message.
 
 Guru and the mascot (do: guru)
 - mascot:drop leaps up and lands like a hero, also brings him out; "superhero" and "domain expansion" mean this. mascot:in goes back into the island. mascot:here walks to his cursor. mascot:next_screen, or mascot:screen:N. mascot:go:X:Y walks to a spot, X and Y from 0 (left, top) to 1 (right, bottom). mascot:top, mascot:aside (out of his way), mascot:stay, mascot:roam, mascot:nap, mascot:spin, mascot:dance, mascot:jump, mascot:wave.

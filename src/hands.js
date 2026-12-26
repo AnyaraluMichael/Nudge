@@ -101,6 +101,7 @@ async function plan(actions, folders, readFiles) {
     else if (a.do === 'open_url') { let u; try { u = new URL(p); } catch {} if (!u || !/^https?:$/.test(u.protocol) || u.username) no.push('That web address didn’t look right.'); else (readFiles && !KNOWN.test(u.href) ? ask : now).push({ do: 'open_url', path: u.href, label: `Open ${u.hostname.replace(/^www\./, '')}${readFiles ? u.pathname + u.search : ''}`.slice(0, 160) }); }
     else if (a.do === 'control' && /^timer:\d{1,5}(?::|$)/.test(p)) { const [, n, l = ''] = p.split(':'); now.push({ do: 'timer', ms: n * 1000, name: l, label: `Timer, ${life.spell(n * 1000)}${l ? ` for ${l}` : ''}` }); }
     else if (a.do === 'music') { const q = String(a.content || '').trim().slice(0, 120); if (q && /^(?:play|queue|search)$/.test(p)) { const x = { do: 'music', what: p, kind: /^(?:track|artist|album|playlist)$/.test(to) ? to : '', q }; now.push({ ...x, label: MUSIC(x) }); } }
+    else if (a.do === 'watch') { const q = String(a.content || '').trim().slice(0, 200); if (q) now.push({ do: 'watch', q, label: `Watching for: ${q}` }); }
     else if (a.do === 'guru') { const g = itself(p); if (g) now.push({ do: 'guru', path: p, label: g[1] }); }
     else if (a.do === 'settings') { if (/^[a-z][a-z-]{1,40}$/.test(p)) now.push({ do: 'settings', path: p, label: `Open ${p.replace(/-/g, ' ')} settings` }); }
     else if (a.do === 'close_app') { const n = p.replace(/\.exe$/i, '').replace(/[^\p{L}\p{N} .+&-]/gu, '').trim().slice(0, 60); if (n.length > 1 && !/^(?:guru|explorer|windows)$/i.test(n)) (readFiles ? ask : now).push({ do: 'close_app', path: n, label: `Close ${n}` }); }
@@ -137,6 +138,7 @@ async function perform(list, folders) {
     else if (a.do === 'open_file') { const e = await shell.openPath(a.path); if (e) throw new Error(e); }
     else if (a.do === 'show_in_folder') shell.showItemInFolder(a.path);
     else if (a.do === 'music') a.label = await music(a);
+    else if (a.do === 'watch') watch(a.q);
     else if (a.do === 'guru') await self(a.path);
     else if (a.do === 'power') setTimeout(() => life.power(a.path), 900);
     else if (a.do === 'settings') await shell.openExternal('ms-settings:' + a.path);
@@ -170,4 +172,5 @@ async function quick(text) {
   if (!x) return /^(?:start|play|run)/i.test(t) ? null : { miss: m[1] }; if (/^(?:start|run|play)/i.test(t) && !x.sure) return null;
   return x.sure ? { now: [{ do: 'open_app', app: x.app, label: `Open ${x.app.name}` }] } : { reply: `I couldn’t find ${m[1].replace(/^./, (c) => c.toUpperCase())} exactly. The closest is ${x.app.name}.`, ask: [{ do: 'open_app', app: x.app, label: `Open ${x.app.name}` }] };
 }
-module.exports = { MUSIC, windows, onSelf(f) { self = f; }, oops, itself, getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };
+let watch = () => {};
+module.exports = { onWatch(f) { watch = f; }, MUSIC, windows, onSelf(f) { self = f; }, oops, itself, getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };
