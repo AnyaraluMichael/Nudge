@@ -1,6 +1,6 @@
 const { powerSaveBlocker, app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, globalShortcut, dialog, powerMonitor, utilityProcess, safeStorage, shell, session } = require('electron');
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), os = require('os'), pulse = require('./pulse');
-const { nextOccurrence, clearCut, parseMany } = require('./parse'), brain = require('./brain'), hands = require('./hands'), life = require('./life'), spotify = require('./spotify'), eyes = require('./eyes'), phone = require('./phone'), shelf = require('./tray'), { AsyncLocalStorage } = require('async_hooks'), avatar = require('./avatar'), { words } = require('./avatar-words');
+const { nextOccurrence, clearCut, parseMany } = require('./parse'), brain = require('./brain'), hands = require('./hands'), life = require('./life'), spotify = require('./spotify'), eyes = require('./eyes'), phone = require('./phone'), shelf = require('./tray'), clip = require('./clip'), { AsyncLocalStorage } = require('async_hooks'), avatar = require('./avatar'), { words } = require('./avatar-words');
 const WIN_W = 760, WIN_H = 580, TOP = 12, MIN = 6e4;
 const KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Control+Alt+R', 'F9'], LIST_KEY = 'Control+Alt+N', TYPE_KEYS = ['Control+Alt+T', 'Control+Alt+Y', 'Control+Shift+Y', 'F8'], pretty = (k) => k.replace('Control', 'Ctrl').replace(/\+/g, ' + ');
 const PHRASES = [{ id: 'hey-michael', say: 'Hey Michael' }, { id: 'michael', say: 'Michael' }, { id: 'hey-guru', say: 'Hey Guru' }], phrase = () => PHRASES.find((p) => p.id === db.settings.phrase) || PHRASES[0];
@@ -72,6 +72,10 @@ const on = {
     text = String(text).replace(/^\W*(?:(?:hey|hi|okay|ok)\W+)?(?:michael|guru)\s*[,.!:]+\s*(?=\w)/i, ''); // “Michael, …” after the shortcut
     if (HUSH.test(text) || LOUD.test(text) || (db.settings.quiet && /^\W*unmute\W*$/i.test(text))) { const v = HUSH.test(text), was = !!db.settings.quiet; hush(v); return tell('thought', { reply: v ? `Muted. No microphone and no sounds. ${typeOk ? pretty(db.settings.typeKey) + ' to type' : 'Click me'}, or type “unmute”.` : was ? `I’m back. ${db.settings.wake ? `Say “${phrase().say}” any time.` : 'Press the shortcut to talk.'}` : 'I wasn’t muted.', changes: [], brief: true }); }
     if (job && !waiting && STOP.test(text)) { stopJob(); return tell('thought', { reply: 'Okay, I’ve stopped.', changes: [], brief: true }); }
+    if (!from.getStore()) try { // from his phone these are answered before they get here
+      if (clip.get(text, false)) { brain.cool(); return tell('thought', { reply: '', changes: [], did: [await sendCopied()] }); }
+      const c = clip.put(text); if (c?.text) { brain.cool(); await clip.write(c.text); return tell('thought', { reply: '', changes: [], did: ['Copied'], brief: true }); }
+    } catch (e) { return tell('thought', { reply: e.say || 'The clipboard didn’t work. Try again.', changes: [] }); }
     const kept = shelf.wanted(text), urls = kept ? (kept.links.length ? kept.links : kept.it ? shelf.links(from.getStore()?.before) : []) : [];
     if (urls.length) { brain.cool(); await life.trayLinks(urls); return tell('thought', { reply: '', changes: [], did: [`In your tray: ${urls.map(shelf.title).join(', ')}`] }); }
     const spoken = await hands.dictated(text, from.getStore()?.before).catch(() => null);
@@ -244,12 +248,31 @@ async function keep(list) {
   if (got.length) await life.trayAdd(got); gave.at = Date.now(); phone.send([got.length ? `✓ In your tray: ${got.map((p) => path.basename(p)).join(', ')}` : '', ...bad].filter(Boolean).join('\n'));
 }
 function offer(say, x) { const id = crypto.randomUUID().slice(0, 8); offers.set(id, x); if (offers.size > 30) offers.delete(offers.keys().next().value); phone.send(say, [['Put in my tray', 'tray:' + id]]); }
+/* the laptop's clipboard, both ways. What is on it goes only to his own phone, and never to Claude. */
+async function sendCopied() {
+  const c = await clip.read(); if (!phone.linked()) throw hands.oops('Your phone isn’t connected. Say “connect my phone” first.');
+  if (c.jpg) { if (!(await phone.photo(c.jpg.toString('base64'), 'From your laptop’s clipboard'))) throw hands.oops('The picture wouldn’t send. Try again.'); }
+  else { const { out, more } = clip.parts(c.text); for (const x of out) if (!(await phone.send(x))) throw hands.oops('It wouldn’t send. Try again.'); if (more) await phone.send('That’s the first part. The rest is too long to send here.'); }
+  const s = from.getStore(); if (s) s.sent = true; return 'Sent what you copied to your phone';
+}
+async function copyFile(list) {
+  const f = list[0], tmp = path.join(app.getPath('temp'), 'guru-' + crypto.randomUUID()); phone.typing();
+  try { await phone.fetchTo(f, tmp); if (await clip.writeImage(fs.readFileSync(tmp))) return phone.send(`✓ The picture is on your laptop’s clipboard. Ctrl+V pastes it.${list.length > 1 ? ' It only holds one, so I used the first.' : ''}`); } catch (e) { console.error('clip', e.message); return phone.send(e.say || 'The clipboard didn’t work. Try again.'); } finally { fs.rmSync(tmp, { force: true }); }
+  offer('I can only copy text and pictures. Put it in your tray instead?', { list });
+}
+async function copyFor(c, quote, file) {
+  if (file) return copyFile([file]); const recent = Date.now() - gave.at < 36e5 && gave.list.length ? gave.list : null, text = c.text || quote || (c.picture && recent ? '' : lastText);
+  if (!text) return recent ? copyFile(recent) : phone.send('Send me the text or picture first, then say “copy that to my laptop”.');
+  try { await clip.write(text); } catch (e) { console.error('clip', e.message); return phone.send('The clipboard didn’t work. Try again.'); } const bit = text.replace(/\s+/g, ' ').trim(); return phone.send(`✓ On your laptop’s clipboard: “${bit.length > 60 ? bit.slice(0, 57) + '…' : bit}”. Ctrl+V pastes it.`);
+}
 async function fromFiles(list, caption) {
-  gave = { at: Date.now(), list }; lastText = ''; if (shelf.wanted(caption) || (!caption.trim() && Date.now() < expecting)) { expecting = 0; return keep(list); }
-  offer(caption.trim() ? 'All I can do with something you send from your phone is put it in your tray. Shall I?' : `Got ${list.length > 1 ? `${list.length} things` : 'it'}. Put ${list.length > 1 ? 'them' : 'it'} in your tray?`, { list });
+  gave = { at: Date.now(), list }; lastText = ''; if (clip.put(caption)?.it) return copyFile(list); if (shelf.wanted(caption) || (!caption.trim() && Date.now() < expecting)) { expecting = 0; return keep(list); }
+  offer(caption.trim() ? 'I can put this in your tray, or copy a picture to your laptop if you say “copy that to my laptop”. Tray?' : `Got ${list.length > 1 ? `${list.length} things` : 'it'}. Put ${list.length > 1 ? 'them' : 'it'} in your tray?`, { list });
 }
 async function fromPhone(text, ref, quote, file) {
   if (ref && text === 'tray') { const o = offers.get(ref); offers.delete(ref); if (!o) return phone.send('That one has expired. Send it again.'); if (o.list) return keep(o.list); await life.trayLinks(o.links); return phone.send(`✓ In your tray: ${o.links.map(shelf.title).join(', ')}`); }
+  const cp = ref ? null : clip.put(text); if (cp) return copyFor(cp, quote, file);
+  if (!ref && clip.get(text, true)) try { await sendCopied(); return; } catch (e) { console.error('clip', e.message); return phone.send(e.say || 'The clipboard didn’t work. Try again.'); }
   const kept = ref ? null : shelf.wanted(text);
   if (kept?.it) { if (file) return keep([file]); if (!shelf.links(quote || lastText).length) { if (!quote && Date.now() - gave.at < 36e5 && gave.list.length) return keep(gave.list); if (!quote) { expecting = Date.now() + 10 * 6e4; return phone.send('Send it here and I’ll put it in your tray.'); } } }
   else if (!ref && !kept) { const l = shelf.links(text); if (l.length && !text.replace(/\S*(?:\.\w{2,}|:\/\/)\S*/g, '').trim()) { if (Date.now() < expecting) { expecting = 0; await life.trayLinks(l); return phone.send(`✓ In your tray: ${l.map(shelf.title).join(', ')}`); } lastText = text; return offer(`Got the link${l.length > 1 ? 's' : ''}. Tell me what to do with ${l.length > 1 ? 'them' : 'it'}, or put ${l.length > 1 ? 'them' : 'it'} in your tray:`, { links: l }); } } // the next message waits for this one's answer, but never for a whole job
@@ -259,12 +282,12 @@ async function answer(text, ref, free, quote) {
   if (ref && waiting?.ref !== ref) return phone.send('That one has expired. Ask me again.');
   let said = 0, okay = false; const say = (t, b) => { if (t) { said++; phone.send(t, b); } }, dots = setInterval(phone.typing, 4500); phone.typing();
   const hear = (type, x) => {
-    if (type === 'thought') { if (hear.sent && x.did) x = { ...x, did: x.did.filter((d) => !/^Sent (?:both|the) screenshot/.test(d)) }; if (hear.sent && !x.local && !x.error && !x.ask && !inText(x)) { said++; return true; } if (x.local) { const l = parseMany(text); if (!l.length) say('I didn’t get that. Try saying it another way.'); else { on.addMany(l); say(l.map((p) => `✓ Added: ${p.title}${p.due ? `, ${clock(p.due)}` : ''}`).join('\n')); } } else if (x.error) say(x.error); else if (x.ask) say(`${x.reply ? x.reply + '\n\n' : ''}Shall I?\n${x.ask.map((a) => `• ${a}`).join('\n')}`, [['Yes', 'yes:' + waiting?.ref], ['No', 'no:' + waiting?.ref]]); else say(inText(x) || 'Done.'); return true; }
+    if (type === 'thought') { if (hear.sent && x.did) x = { ...x, did: x.did.filter((d) => !/^Sent (?:both|the|what you) (?:screenshot|copied)/.test(d)) }; if (hear.sent && !x.local && !x.error && !x.ask && !inText(x)) { said++; return true; } if (x.local) { const l = parseMany(text); if (!l.length) say('I didn’t get that. Try saying it another way.'); else { on.addMany(l); say(l.map((p) => `✓ Added: ${p.title}${p.due ? `, ${clock(p.due)}` : ''}`).join('\n')); } } else if (x.error) say(x.error); else if (x.ask) say(`${x.reply ? x.reply + '\n\n' : ''}Shall I?\n${x.ask.map((a) => `• ${a}`).join('\n')}`, [['Yes', 'yes:' + waiting?.ref], ['No', 'no:' + waiting?.ref]]); else say(inText(x) || 'Done.'); return true; }
     if (type === 'ask') { say(`Shall I?\n${x.ask.map((a) => `• ${a}`).join('\n')}`, [['Yes', 'yes:' + waiting?.ref], ['No', 'no:' + waiting?.ref]]); return true; }
     if (type === 'finished') { say(inText(x) || 'Done.'); return true; } if (type === 'note') { say(x.filter(Boolean).join('. ')); return true; } if (type === 'show') { say(x.show === 'list' || !x.show ? myList() : x.reply || myList()); return true; }
     if (type === 'job') { if (x && x.n === 1) say(`On it: ${x.text}.`); if (x) free(); return !!x; } if (type === 'obeyed') { okay = true; return true; } return type === 'looking';
   };
-  hear.before = quote || lastText; hear.quote = quote; if (!ref) lastText = text;
+  hear.before = quote || lastText; hear.quote = quote; if (!ref && !shelf.wanted(text)?.it) lastText = text;
   try {
     await from.run(hear, async () => {
       if (/^\W*(?:what(?:['’]s| is) on )?(?:show |read )?(?:me )?my (?:list|reminders|tasks|to.?dos?)(?: today)?\W*$/i.test(text)) return say(myList());
@@ -473,7 +496,7 @@ app.whenReady().then(() => {
   tray.on('click', () => summon(true)); tray.on('right-click', () => tray.popUpContextMenu(menu()));
   for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, () => setTimeout(() => { place(true); avatar.screens(); }, 300));
   powerMonitor.on('lock-screen', () => { locked = true; }); powerMonitor.on('unlock-screen', () => { locked = false; keys(); tell('rearm'); });
-  phone.init({ message: fromPhone, files: fromFiles, code: (c) => tell('phone', { bot: phone.bot(), code: c }), paired: () => { show(); tell('phone', { done: true }); }, lost: () => { phone.forget(); show(); tell('note', ['Your phone is disconnected', 'Telegram stopped accepting the bot. Right-click me and choose Connect my phone.']); } }); phone.start(); hands.onWatch(startWatch); hands.onPlace(eyes.places); hands.onSnap(snap, () => !!from.getStore()); hands.onType(() => { if (locked) throw hands.oops('The laptop is locked, so I can’t work in its apps. Unlock it first.'); });
+  phone.init({ message: fromPhone, files: fromFiles, code: (c) => tell('phone', { bot: phone.bot(), code: c }), paired: () => { show(); tell('phone', { done: true }); }, lost: () => { phone.forget(); show(); tell('note', ['Your phone is disconnected', 'Telegram stopped accepting the bot. Right-click me and choose Connect my phone.']); } }); phone.start(); hands.onWatch(startWatch); hands.onPlace(eyes.places); hands.onClip(clip.write, sendCopied); hands.onSnap(snap, () => !!from.getStore()); hands.onType(() => { if (locked) throw hands.oops('The laptop is locked, so I can’t work in its apps. Unlock it first.'); });
   powerMonitor.on('resume', () => { phone.again(); keys(); place(true); tick(); tell('rearm'); life.refreshWeather(); });
   setTimeout(life.begin, 1200); app.on('will-quit', () => life.stop());
   setTimeout(updates, 15000); setInterval(updates, 4 * 36e5); setTimeout(() => { hands.getApps().catch(() => {}); if (linked() === 'plan' && db.settings.files) hands.index(reach()); ears().postMessage({ type: db.settings.wake ? 'ready' : 'idle' }); }, 4000); setInterval(tick, 1000); poll();

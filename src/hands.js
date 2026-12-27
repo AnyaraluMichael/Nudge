@@ -115,6 +115,8 @@ async function plan(actions, folders, readFiles) {
       const root = folders.some((f) => low(real(f)) === low(real(p || '.'))); if (!(root || allowed(p, folders))) no.push('That’s outside the folders you’ve allowed me.'); else if (!fs.existsSync(p)) no.push(`I couldn’t find ${base(p)}.`); else now.push({ do: 'tray_add', path: p, label: `Put ${base(p)} in your tray` });
     }
     else if (a.do === 'tray_remove') { if (p === 'all') now.push({ do: 'tray_remove', path: null, label: 'Emptied your tray' }); else { const w = low(p.trim()), t = life.trayList(), hit = t.find((x) => low(x) === w) || t.find((x) => low(base(x)) === low(base(p.trim())) || low(base(x)) === w + '.url'); if (!hit) no.push(`${base(p.trim())} isn’t in your tray.`); else now.push({ do: 'tray_remove', path: hit, label: `Took ${base(hit).replace(/\.url$/i, '')} off your tray` }); } }
+    else if (a.do === 'copy_text') { const t = String(a.content || '').slice(0, 1e5); if (t) now.push({ do: 'copy_text', text: t, label: 'Copied to the laptop’s clipboard' }); }
+    else if (a.do === 'send_clipboard') now.push({ do: 'send_clipboard', label: 'Sent what you copied to your phone' });
     else if (a.do === 'window') {
       const w = to.toLowerCase(), side = /\b(left|right|top|bottom)_half\b/.exec(w)?.[1], where = /\bscreen:(left|right|laptop|monitor|other)\b/.exec(w)?.[1] || '', verb = /\bminimi[sz]e/.test(w) ? 'min' : side || (/\bmaximi[sz]e|\bfull/.test(w) ? 'max' : /\brestore/.test(w) ? 'restore' : where ? 'move' : ''); if (!verb) continue;
       let m = null; if (p) { await getApps(); m = match(p); } now.push({ do: 'window', name: m?.sure ? m.app.name : p.slice(0, 60), app: m?.sure ? m.app : null, verb, where, label: { min: `Minimize ${p || 'the window'}`, max: `Make ${p || 'the window'} full screen`, restore: `Put ${p || 'the window'} back to normal size` }[verb] || `Move ${p || 'the window'}` });
@@ -161,6 +163,8 @@ async function perform(list, folders) {
     else if (a.do === 'shot' || (a.do === 'control' && a.path === 'screenshot' && snap.away())) a.label = await snap(a.which || 'both');
     else if (a.do === 'type_text') a.label = await typeText(a);
     else if (a.do === 'window') a.label = await arrange(a);
+    else if (a.do === 'copy_text') await board.write(a.text);
+    else if (a.do === 'send_clipboard') await board.send();
     else if (a.do === 'tray_add') await (a.link ? life.trayLinks([a.link]) : life.trayAdd([a.path]));
     else if (a.do === 'tray_remove') await life.trayDrop(a.path);
     else if (a.do === 'guru') await self(a.path);
@@ -236,4 +240,5 @@ async function dictated(text, before = '') {
   return { do: 'type_text', path: m?.app.name || n, content: words, to: `${open && /\b(?:notepad|word|wordpad)\b/i.test(n) ? 'new' : ''} ${enter ? 'enter' : ''}` };
 }
 let place = () => [];
-module.exports = { windowed, onPlace(f) { place = f; }, dictated, onSnap(f, away) { snap = Object.assign(f, { away }); }, onType(f) { ready = f; }, onWatch(f) { watch = f; }, MUSIC, windows, onSelf(f) { self = f; }, oops, itself, getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };
+let board = {};
+module.exports = { onClip(write, send) { board = { write, send }; }, windowed, onPlace(f) { place = f; }, dictated, onSnap(f, away) { snap = Object.assign(f, { away }); }, onType(f) { ready = f; }, onWatch(f) { watch = f; }, MUSIC, windows, onSelf(f) { self = f; }, oops, itself, getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };
