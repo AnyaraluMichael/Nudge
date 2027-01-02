@@ -40,7 +40,24 @@ jobs:
           powershell -c "Start-Process '$(cygpath -w "$G")'"; sleep 10; tasklist | grep -i guru.exe; grep -q "Keep me" "$A/reminders.json" && grep -q '"look": "mark"' "$A/reminders.json" || echo "settings not rewritten yet"
           grep "Keep me" "$A/reminders.json"; reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' || true
           taskkill //F //IM Guru.exe; sleep 2
-      - run: mkdir -p shots && node test/reach.js "$GURU"
+      - name: Speak to it, like a person would
+        run: |
+          npm install -g @anthropic-ai/claude-code@latest && claude --version
+          node test/windows.js "$GURU"
+      - name: Play something and control it from the island
+        run: node test/media.js "$GURU"
+      - name: Let the avatar out
+        env: { GURU_STILL: 1 }
+        run: node test/avatar.js "$GURU" && node test/screens.js "$GURU" && node test/grab.js "$GURU" && node test/still.js "$GURU" && node test/ear.js "$GURU" && node test/called.js "$GURU" && node test/pulse.js "$GURU"
+      - name: Let him live his own life
+        run: node test/alive.js "$GURU" && node test/gaze.js "$GURU"
+      - name: Type to him
+        run: node test/type.js "$GURU" && node test/keys.js "$GURU" && node test/reach.js "$GURU"
+      - name: Update itself over the air
+        run: |
+          mkdir -p keep && mv dist/Guru-Setup.exe dist/Guru-Setup.exe.blockmap dist/latest.yml keep/
+          npx electron-builder --win nsis --x64 --publish never -c.extraMetadata.version=9.9.9 -c.directories.output=next -c.compression=store
+          node test/update.js "$GURU" next; taskkill //F //IM Guru.exe || true
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screenshots, path: shots/*.png, if-no-files-found: ignore }
