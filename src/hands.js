@@ -241,4 +241,24 @@ async function dictated(text, before = '') {
 }
 let place = () => [];
 let board = {};
-module.exports = { onClip(write, send) { board = { write, send }; }, windowed, onPlace(f) { place = f; }, dictated, onSnap(f, away) { snap = Object.assign(f, { away }); }, onType(f) { ready = f; }, onWatch(f) { watch = f; }, MUSIC, windows, onSelf(f) { self = f; }, oops, itself, getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };
+/* the open windows, named so Guru can reopen them, with where each one sits */
+async function snapshot() {
+  const wins = await life.layout().catch(() => []); await getApps(); const out = [], seen = new Set();
+  for (const w of wins) {
+    const proc = String(w.proc || ''); if (SHELL.test(proc) || /^(?:guru|lockapp)/i.test(proc)) continue;
+    let name = ''; for (const c of [w.desc, w.title && w.title.replace(/\s*[-–—|·].*$/, '').trim(), w.proc]) { if (!c) continue; const mm = match(c); if (mm && mm.sure) { name = mm.app.name; break; } }
+    if (!name) name = String(w.desc || w.proc || '').slice(0, 60); if (!name) continue; const key = name.toLowerCase(); if (seen.has(key)) continue; seen.add(key);
+    out.push({ app: name, state: w.state === 'max' || w.state === 'min' ? w.state : 'normal', x: w.x | 0, y: w.y | 0, w: w.w | 0, h: w.h | 0 });
+  }
+  return out;
+}
+async function restore(list) {
+  const done = [], missed = []; await getApps();
+  for (const e of (Array.isArray(list) ? list : []).slice(0, 30)) {
+    const a = match(e.app), verb = e.state === 'max' ? 'max' : e.state === 'min' ? 'min' : 'exact', spots = verb === 'exact' ? [{ x: e.x, y: e.y, width: e.w, height: e.h }] : [], go = () => life.arrange(e.app, verb, spots, false); let r = await go();
+    if (r && r.why === 'notopen' && e.state !== 'min') { if (a && a.sure && !justOpened(a.app)) await launch(a.app); for (const end = Date.now() + 25000; r && r.why === 'notopen' && Date.now() < end;) { await new Promise((k) => setTimeout(k, 900)); r = await go(); } }
+    if (!r || r.why) missed.push(e.app); else done.push(e.app);
+  }
+  return { done, missed };
+}
+module.exports = { snapshot, restore, onClip(write, send) { board = { write, send }; }, windowed, onPlace(f) { place = f; }, dictated, onSnap(f, away) { snap = Object.assign(f, { away }); }, onType(f) { ready = f; }, onWatch(f) { watch = f; }, MUSIC, windows, onSelf(f) { self = f; }, oops, itself, getApps, match, plan, perform, undo, quick, index, standard, allowed, OPENERS, CHANGES, CONTROL };

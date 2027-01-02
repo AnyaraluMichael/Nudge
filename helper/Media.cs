@@ -113,6 +113,19 @@ static class GuruMedia {
   static bool Fit(IntPtr h, int x, int y, int w, int hi) { // the visible edge lands there, not Windows' invisible border; twice, since a new monitor can change the scale
     for (int i = 0; i < 2; i++) { Box r, f; GetWindowRect(h, out r); if (FrameOf(h, 9, out f, 16) != 0) f = r; if (!SetWindowPos(h, IntPtr.Zero, x - (f.L - r.L), y - (f.T - r.T), w + (f.L - r.L) + (r.R - f.R), hi + (f.T - r.T) + (r.B - f.B), 0x14)) return false; Thread.Sleep(250); } return true;
   }
+  static void Clamp(ref Box b) { // a saved spot can land off-screen if the monitors changed: slide it onto the nearest one
+    var m = new Mon(); m.Size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Mon)); if (!GetMonitorInfo(MonitorFromRect(ref b, 2), ref m)) return; Box W = m.Work;
+    int w = Math.Min(b.R - b.L, W.R - W.L), hi = Math.Min(b.B - b.T, W.B - W.T), x = Math.Max(W.L, Math.Min(b.L, W.R - w)), y = Math.Max(W.T, Math.Min(b.T, W.B - hi)); b.L = x; b.T = y; b.R = x + w; b.B = y + hi;
+  }
+  static string Layout() { // every ordinary window on screen, with where and how big it is, so a workspace can be put back exactly
+    try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch { } var sb = new StringBuilder();
+    EnumWindows((h, x) => {
+      if (!IsWindowVisible(h) || (GetWindowLong(h, -20) & 0x80) != 0) return true; int cloaked = 0; DwmGetWindowAttribute(h, 14, out cloaked, 4); if (cloaked != 0) return true;
+      string t = Title(h), p = Proc(h); if (t == "" || p.StartsWith("guru") || p == "explorer" || p == "textinputhost" || p == "searchhost" || p == "shellexperiencehost" || p == "startmenuexperiencehost" || p == "lockapp") return true;
+      string state = IsIconic(h) ? "min" : IsZoomed(h) ? "max" : "normal"; Box r, f; GetWindowRect(h, out r); if (IsIconic(h) || FrameOf(h, 9, out f, 16) != 0) f = r;
+      if (sb.Length > 0) sb.Append(','); sb.Append("{\"proc\":" + S(p) + ",\"title\":" + S(t) + ",\"desc\":" + S(Desc(h)) + ",\"state\":" + S(state) + ",\"x\":" + f.L + ",\"y\":" + f.T + ",\"w\":" + (f.R - f.L) + ",\"h\":" + (f.B - f.T) + "}"); return true;
+    }, IntPtr.Zero); return sb.ToString();
+  }
   static string Arrange(string want, string verb, string places, bool other, out string app) {
     app = want; try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch { }
     IntPtr h; if (want == "") { h = GetForegroundWindow(); if (h == IntPtr.Zero || Mine(h)) h = before; } else h = FindApp(want, true); if (h == IntPtr.Zero || !IsWindow(h)) return "notopen"; if (want == "") { var d = Desc(h); app = d != "" ? d : Title(h); }
@@ -120,6 +133,9 @@ static class GuruMedia {
     int style = GetWindowLong(h, -16); bool sizes = (style & 0x40000) != 0, grows = sizes || (style & 0x10000) != 0, half = verb == "left" || verb == "right" || verb == "top" || verb == "bottom", full = IsZoomed(h); if ((verb == "max" && !grows) || (half && !sizes)) return "fixed";
     Box r; var m = new Mon(); m.Size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Mon)); if (IsIconic(h)) { ShowWindowAsync(h, 9); if (!Until(() => !IsIconic(h))) return "refused"; Thread.Sleep(200); full = IsZoomed(h); }
     if (!GetMonitorInfo(MonitorFromWindow(h, 2), ref m)) return "refused"; Box W = m.Work; GetWindowRect(h, out r); bool go = false;
+    if (verb == "exact") { var n = places.Split(';')[0].Split(','); if (n.Length != 4) return "refused"; Box b; b.L = int.Parse(n[0]); b.T = int.Parse(n[1]); b.R = b.L + int.Parse(n[2]); b.B = b.T + int.Parse(n[3]); Clamp(ref b);
+      if (full) { ShowWindowAsync(h, 9); if (!Until(() => !IsZoomed(h))) return "refused"; Thread.Sleep(150); } if (!(sizes ? Fit(h, b.L, b.T, b.R - b.L, b.B - b.T) : SetWindowPos(h, IntPtr.Zero, b.L, b.T, 0, 0, 0x15))) return "refused";
+      for (int i = 0; i < 8 && GetForegroundWindow() != h; i++) { keybd_event(0, 0, 0, UIntPtr.Zero); keybd_event(0, 0, 2, UIntPtr.Zero); SetForegroundWindow(h); Thread.Sleep(80); } before = h; return ""; }
     foreach (var p in places.Split(';')) { var n = p.Split(','); if (n.Length != 4) continue; Box b; b.L = int.Parse(n[0]); b.T = int.Parse(n[1]); b.R = b.L + int.Parse(n[2]); b.B = b.T + int.Parse(n[3]); if (other && Inside(b, m.All)) continue; W = b; go = !Inside(b, m.All); break; }
     if ((half || go || verb == "restore") && full) { ShowWindowAsync(h, 9); if (!Until(() => !IsZoomed(h))) return "refused"; Thread.Sleep(200); GetWindowRect(h, out r); }
     int ww = W.R - W.L, wh = W.B - W.T;
@@ -134,6 +150,7 @@ static class GuruMedia {
   static async Task Command(string line) {
     var word = line.Trim(); var q = word.Split(' ');
     if (q[0] == "shot" && q.Length == 6) { int x = int.Parse(q[2]), y = int.Parse(q[3]), wide = int.Parse(q[4]), high = int.Parse(q[5]); var th = new Thread(() => Shot(q[1], x, y, wide, high)); th.IsBackground = true; th.Start(); return; }
+    if (q[0] == "layout" && q.Length == 2) { var th = new Thread(() => { string wins; try { wins = Layout(); } catch (Exception e) { Console.Error.WriteLine("layout " + e.Message); wins = ""; } Say("{\"id\":" + S(q[1]) + ",\"wins\":[" + wins + "]}"); }); th.IsBackground = true; th.Start(); return; }
     if (q[0] == "window" && q.Length == 6) { var th = new Thread(() => { lock (oneAtATime) { string app = "", why; try { why = Arrange(Text64(q[2]), q[3], q[4], q[5] == "other", out app); } catch (Exception e) { Console.Error.WriteLine("window " + e.Message); why = "failed"; } Say("{\"id\":" + S(q[1]) + ",\"why\":" + S(why) + ",\"app\":" + S(app) + "}"); } }); th.IsBackground = true; th.Start(); return; }
     if (q[0] == "type" && q.Length == 5) { var th = new Thread(() => { lock (oneAtATime) { string app = "", why; try { why = TypeInto(Text64(q[2]), Text64(q[3]), q[4], out app); } catch (Exception e) { Console.Error.WriteLine("type " + e.Message); why = "failed"; } Say("{\"id\":" + S(q[1]) + ",\"why\":" + S(why) + ",\"app\":" + S(app) + "}"); } }); th.IsBackground = true; th.Start(); return; }
     if (word == "keep") { Keep(); held = true; return; } if (word == "back") { Back(); return; }
@@ -175,6 +192,7 @@ static class GuruMedia {
   [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box b);
   [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, int f);
   [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref Mon i);
+  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref Box b, uint f);
   [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
   [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();

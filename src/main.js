@@ -1,6 +1,6 @@
 const { powerSaveBlocker, app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, globalShortcut, dialog, powerMonitor, utilityProcess, safeStorage, shell, session } = require('electron');
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), os = require('os'), pulse = require('./pulse');
-const { nextOccurrence, clearCut, parseMany } = require('./parse'), brain = require('./brain'), hands = require('./hands'), life = require('./life'), spotify = require('./spotify'), eyes = require('./eyes'), phone = require('./phone'), shelf = require('./tray'), clip = require('./clip'), { AsyncLocalStorage } = require('async_hooks'), avatar = require('./avatar'), { words } = require('./avatar-words');
+const { nextOccurrence, clearCut, parseMany } = require('./parse'), brain = require('./brain'), hands = require('./hands'), life = require('./life'), spotify = require('./spotify'), eyes = require('./eyes'), phone = require('./phone'), shelf = require('./tray'), clip = require('./clip'), spaces = require('./spaces'), { AsyncLocalStorage } = require('async_hooks'), avatar = require('./avatar'), { words } = require('./avatar-words');
 const WIN_W = 760, WIN_H = 580, TOP = 12, MIN = 6e4;
 const KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Control+Alt+R', 'F9'], LIST_KEY = 'Control+Alt+N', TYPE_KEYS = ['Control+Alt+T', 'Control+Alt+Y', 'Control+Shift+Y', 'F8'], pretty = (k) => k.replace('Control', 'Ctrl').replace(/\+/g, ' + ');
 const PHRASES = [{ id: 'hey-michael', say: 'Hey Michael' }, { id: 'michael', say: 'Michael' }, { id: 'hey-guru', say: 'Hey Guru' }], phrase = () => PHRASES.find((p) => p.id === db.settings.phrase) || PHRASES[0];
@@ -81,6 +81,7 @@ const on = {
     const spoken = await hands.dictated(text, from.getStore()?.before).catch(() => null);
     if (spoken) { const todo = await planned([spoken], [], false); if (from.getStore()) phone.typing(); brain.cool(); const r = todo.now.length ? await hands.perform(todo.now, []) : { done: [], failed: [], why: [] }; return tell('thought', { reply: [...todo.no, ...r.why, ...r.failed.map((x) => `I couldn’t do this: ${x}.`)].join(' '), changes: [], did: r.done, ask: hold(todo.ask) }); }
     const frame = await hands.windowed(text).catch(() => null); if (frame) { brain.cool(); const todo = await planned([frame], [], false), r = await hands.perform(todo.now, []); return tell('thought', { reply: [...r.why, ...r.failed.map((x) => `I couldn’t do this: ${x}.`)].join(' '), changes: [], did: r.done, brief: !r.why.length }); }
+    const sp = spaces.wanted(text); if (sp) { brain.cool(); return tell('thought', await doSpace(sp)); }
     const which = eyes.wanted(text, { away: !!from.getStore(), again: Date.now() - snapAt < 5 * 6e4 });
     if (which || (which === '' && from.getStore())) { brain.cool(); try { const l = await snap(which || 'both'); return from.getStore() ? undefined : tell('thought', { reply: '', changes: [], did: [l] }); } catch (e) { console.error('screenshot', e.message); return tell('thought', { reply: e.say || 'The screenshot didn’t work. Try again.', changes: [] }); } }
     const link = !from.getStore() && /^\W*(?:(?:can|could) you |please |i want to |let['’]?s )*(?:connect|link|pair|set ?up)(?: (?:to|with))? (?:my |the )?(phone|telegram|spotify)\b.{0,12}$/i.exec(text);
@@ -248,6 +249,23 @@ async function keep(list) {
   if (got.length) await life.trayAdd(got); gave.at = Date.now(); phone.send([got.length ? `✓ In your tray: ${got.map((p) => path.basename(p)).join(', ')}` : '', ...bad].filter(Boolean).join('\n'));
 }
 function offer(say, x) { const id = crypto.randomUUID().slice(0, 8); offers.set(id, x); if (offers.size > 30) offers.delete(offers.keys().next().value); phone.send(say, [['Put in my tray', 'tray:' + id]]); }
+/* saved window layouts: captured from what's open now, put back exactly on request */
+function pickSpace(name, names) { if (!name) return null; const low = name.toLowerCase(); return names.find((n) => n.toLowerCase() === low) || names.find((n) => n.toLowerCase().includes(low) || low.includes(n.toLowerCase())) || null; }
+async function doSpace(sp) {
+  db.settings.spaces = db.settings.spaces || {}; const names = Object.keys(db.settings.spaces);
+  if (sp.list) return { reply: names.length ? `Your workspaces: ${names.join(', ')}.` : 'You haven’t saved any workspaces yet. Arrange your windows, then say “save this as my <name> workspace”.', changes: [], brief: true };
+  if (sp.forget !== undefined) { const k = pickSpace(sp.forget, names); if (!k) return noSpace(sp.forget, names); delete db.settings.spaces[k]; save(); return { reply: `Forgot your “${k}” workspace.`, changes: [], brief: true }; }
+  if (sp.save !== undefined) {
+    if (locked) return { reply: 'The laptop is locked, so I can’t see your windows. Unlock it first.', changes: [] };
+    const wins = await hands.snapshot(); if (!wins.length) return { reply: 'I don’t see any open windows to save. Open and arrange the apps you want, then ask again.', changes: [] };
+    const name = sp.save || 'default'; db.settings.spaces[name] = { wins, at: Date.now() }; save(); return { reply: '', changes: [], did: [`Saved your “${name}” workspace: ${wins.map((w) => w.app).join(', ')}`] };
+  }
+  const name = sp.open || 'default', k = pickSpace(name, names); if (!k) return noSpace(name, names);
+  if (locked) return { reply: 'The laptop is locked, so I can’t set up a workspace. Unlock it first.', changes: [] };
+  const { missed } = await hands.restore(db.settings.spaces[k].wins), miss = missed.length ? ` I couldn’t place ${missed.join(', ')} — ${missed.length > 1 ? 'they may not be' : 'it may not be'} open-able any more.` : '';
+  return { reply: '', changes: [], did: [`Set up your “${k}” workspace${miss}`] };
+}
+function noSpace(name, names) { return { reply: `You don’t have a “${name || 'default'}” workspace.${names.length ? ` You have: ${names.join(', ')}.` : ' Arrange your windows, then say “save this as my ' + (name || 'design') + ' workspace”.'}`, changes: [], brief: true }; }
 /* the laptop's clipboard, both ways. What is on it goes only to his own phone, and never to Claude. */
 async function sendCopied() {
   const c = await clip.read(); if (!phone.linked()) throw hands.oops('Your phone isn’t connected. Say “connect my phone” first.');
